@@ -1,0 +1,53 @@
+# Produção na VPS compartilhada (Dokploy + Traefik).
+# Não expõe porta no host: o Traefik chega ao container pela dokploy-network.
+# O domínio é configurado no Dokploy (serviço "festa", porta 3000, HTTPS).
+#
+# Use 1 réplica só: a ordem das ações de cada sala é garantida dentro do processo.
+services:
+  festa:
+    build: .
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NODE_OPTIONS: "--max-old-space-size=256"
+      TZ: ${TZ:-America/Cuiaba}
+      APP_NAME: ${APP_NAME:-Círculo Oculto}
+      APP_BASE_URL: ${APP_BASE_URL:-https://festa.playturing.com.br}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      DISCREET_CITY: ${DISCREET_CITY:-Cuiabá}
+      MONGO_URI: ${MONGO_URI:?defina MONGO_URI no Environment do Dokploy}
+      DB_NAME: ${DB_NAME:-Festa_db}
+      WHATSAPP_MOCK: ${WHATSAPP_MOCK:-true}
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE: ${EVOLUTION_INSTANCE:-}
+      EVOLUTION_API_VERSION: ${EVOLUTION_API_VERSION:-2}
+      DEBUG_KEY: ${DEBUG_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - dokploy-network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 384M
+          pids: 200
+        reservations:
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  dokploy-network:
+    external: true

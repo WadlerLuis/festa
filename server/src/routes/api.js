@@ -1,0 +1,125 @@
+import { Router } from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { GameError } from '../engine/errors.js';
+import { loadSnapshot, projectFor } from '../engine/view.js';
+import { Player, Room } from '../models/index.js';
+import { clearSessionCookie, findByToken, readToken, setSessionCookie } from '../session.js';
+
+/**
+ * Atrás do Cloudflare + Traefik, `req.ip` é o servidor do Cloudflare. O
+ * visitante real vem em CF-Connecting-IP. Serve só para o limite de uso.
+ */
+const visitorKey = (req) => ipKeyGenerator(req.get('cf-connecting-ip') || req.ip);
+
+const limiter = (windowMs, limit, message, keyGenerator = visitorKey) =>
+  rateLimit({
+    windowMs,
+    limit,
+    keyGenerator,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message } }),
+  });
+
+export function createApi({ engine, whatsapp, config, clock }) {
+  const api = Router();
+
+  // Numa festa, todos saem pelo mesmo Wi-Fi: o limite por IP precisa de folga.
+  const entryLimit = limiter(10 * 60_000, 120, 'Muitas tentativas. Espere alguns minutos.');
+  const actionLimit = limiter(60_000, 90, 'Calma! Espere alguns segundos.', (req) => String(req.player._id));
+  const testLimit = limiter(60_000, 4, 'Espere um minuto para testar de novo.', (req) => String(req.player._id));
+
+  const stateOf = async (player) =>
+    projectFor(await loadSnapshot(player.roomId, clock()), player._id, { appName: config.appName });
+
+  const requireSession = async (req, res, next) => {
+    const token = readToken(req);
+    const player = token && (await findByToken(token));
+    if (!player) {
+      clearSessionCookie(req, res);
+      throw new GameError('NO_SESSION', 'Sua sessão expirou. Entre de novo com o mesmo WhatsApp.', 401);
+    }
+    req.player = player;
+    next();
+  };
+
+  /** Executa um comando do jogador e responde com o estado atualizado. */
+  const command = (run) => async (req, res) => {
+    const result = await run(req.player._id, req.body ?? {});
+    res.json({ result: result ?? null, state: await stateOf(req.player) });
+  };
+
+  api.get('/health', (_req, res) => res.json({ ok: true }));
+  api.get('/config', (_req, res) =>
+    res.json({ appName: config.appName, baseUrl: config.appBaseUrl, city: config.discreetCity, timezone: config.timezone }),
+  );
+
+  /* Entrada */
+  api.post('/rooms', entryLimit, async (req, res) => {
+    const { player } = await engine.createRoom(req.body ?? {});
+    setSessionCookie(req, res, player.token);
+    res.status(201).json({ token: player.token, state: await stateOf(player) });
+  });
+
+  api.get('/rooms/:code', entryLimit, async (req, res) => {
+    const room = await Room.findOne({ code: String(req.params.code).toUpperCase() }).select('code status hostPlayerId').lean();
+    if (!room) throw new GameError('ROOM_NOT_FOUND', 'Não achamos essa sala. Confira o código.', 404);
+    const [host, count] = await Promise.all([
+      Player.findById(room.hostPlayerId).select('realName').lean(),
+      Player.countDocuments({ roomId: room._id }),
+    ]);
+    res.json({ code: room.code, status: room.status, hostName: host?.realName ?? null, playerCount: count });
+  });
+
+  api.post('/rooms/:code/join', entryLimit, async (req, res) => {
+    const { player, restored } = await engine.joinRoom(req.params.code, req.body ?? {});
+    setSessionCookie(req, res, player.token);
+    res.json({ token: player.token, restored, state: await stateOf(player) });
+  });
+
+  /* Sessão */
+  api.get('/session', requireSession, async (req, res) => {
+    setSessionCookie(req, res, req.player.token);
+    res.json({ token: req.player.token, state: await stateOf(req.player) });
+  });
+  api.post('/session/forget', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  /* Tudo abaixo exige sessão */
+  const act = Router();
+  act.use(requireSession, actionLimit);
+
+  act.patch('/room/settings', command((me, body) => engine.updateSettings(me, body)));
+  act.post('/room/start', command((me) => engine.start(me)));
+  act.post('/room/kick', command((me, { playerId }) => engine.kick(me, playerId)));
+  act.post('/room/test-whatsapp', testLimit, async (req, res) => {
+    const [player, room] = await Promise.all([Player.findById(req.player._id), Room.findById(req.player.roomId)]);
+    res.json({ result: await whatsapp.sendTest(room, player) });
+  });
+  act.post('/room/leave', async (req, res) => {
+    await engine.leave(req.player._id);
+    const state = await stateOf(req.player);
+    if (!state) clearSessionCookie(req, res);
+    res.json({ result: null, state });
+  });
+
+  act.post('/onboarded', command((me) => engine.markOnboarded(me)));
+  act.post('/kill/claim', command((me) => engine.claimKill(me)));
+  act.post('/kill/respond', command((me, { action }) => engine.respond(me, action)));
+  act.post('/kill/proof', command((me, { text }) => engine.submitProof(me, text)));
+  act.post('/kill/retreat', command((me) => engine.retreat(me)));
+  act.post('/kill/verdict', command((me, { action }) => engine.verdict(me, action)));
+
+  act.post('/ability/swap', command((me) => engine.swapMission(me)));
+  act.post('/ability/radar', command((me) => engine.useRadar(me)));
+  act.post('/ability/false-alarm', command((me, { playerId }) => engine.falseAlarm(me, playerId)));
+  act.post('/ability/mark-hint', command((me) => engine.useMarkHint(me)));
+
+  act.post('/micro/complete', command((me) => engine.completeMicro(me)));
+  act.post('/haunt', command((me) => engine.haunt(me)));
+  act.post('/vote', command((me, { playerId }) => engine.vote(me, playerId)));
+
+  return { api, act };
+}

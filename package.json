@@ -1,0 +1,20 @@
+{
+  "name": "circulo-oculto",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jogo social de missões secretas para festas",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "workspaces": ["server", "client"],
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,yellow \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev:memory": "concurrently -n server,client -c cyan,yellow \"npm run dev:memory -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "start:memory": "npm run start:memory -w server",
+    "test": "npm run test -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

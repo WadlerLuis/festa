@@ -1,0 +1,161 @@
+/**
+ * Projeção: transforma o estado do banco no que UM jogador pode ver.
+ *
+ * Tudo que chega ao navegador passa por aqui. Regras de sigilo:
+ *  - a vítima recebe só a causa da morte, nunca nada sobre o caçador;
+ *  - a lista de nomes da sala é do lobby. Depois do sorteio, só vai para quem
+ *    precisa escolher alguém (anfitrião e Sabotador), e sem dizer quem está vivo;
+ *  - só fantasmas sabem quem são os outros fantasmas, e só o desempate mostra os
+ *    vivos.
+ */
+import { createHash } from 'node:crypto';
+import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, Room, Vote } from '../models/index.js';
+import { ATTEMPT } from './attemptMachine.js';
+import { PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
+import { buildDossier } from './dossier.js';
+import { isSleeping } from './time.js';
+
+const id = (x) => (x ? String(x._id ?? x) : null);
+// O id interno de um aviso diz de onde ele veio (micro-missão ou falso alarme).
+const opaque = (key) => createHash('sha256').update(key).digest('base64url').slice(0, 12);
+const { ALIVE, GHOST, ELIMINATED_WO } = PLAYER_STATUS;
+
+export async function loadSnapshot(roomId, now) {
+  const room = await Room.findById(roomId).lean();
+  if (!room) return null;
+  const finished = room.status === ROOM_STATUS.FINISHED;
+  const [players, events, attempts, micros, votes, oaths] = await Promise.all([
+    Player.find({ roomId }).sort({ _id: 1 }).lean(),
+    GameEvent.find({ roomId }).sort({ at: -1, _id: -1 }).limit(60).lean(),
+    EliminationAttempt.find(finished ? { roomId } : { roomId, open: true }).sort({ _id: 1 }).lean(),
+    MicroMission.find({ roomId, status: 'ACTIVE' }).lean(),
+    room.tiebreakActive ? Vote.find({ roomId }).lean() : [],
+    finished ? OathLog.find({ roomId }).sort({ timestamp: 1 }).lean() : [],
+  ]);
+  return {
+    now,
+    room,
+    players,
+    events,
+    attempts,
+    micros,
+    votes,
+    dossier: finished ? buildDossier({ room, players, attempts, oaths }) : null,
+  };
+}
+
+function screenFor(room, me, asVictim, asHunter) {
+  if (room.status === ROOM_STATUS.LOBBY) return 'LOBBY';
+  if (room.status === ROOM_STATUS.FINISHED) return 'DOSSIER';
+  if (me.status !== ALIVE) return 'GHOST';
+  if (!me.onboardedAt) return 'ONBOARDING';
+  if (asVictim?.state === ATTEMPT.AWAITING_VICTIM_RESPONSE) return 'VICTIM_ALERT';
+  if (asVictim?.state === ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT) return 'VICTIM_VERDICT';
+  if (asHunter?.state === ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF) return 'HUNTER_PROOF';
+  return 'DASHBOARD';
+}
+
+export function projectFor(snapshot, playerId, { appName }) {
+  const { room, players, now } = snapshot;
+  const me = players.find((p) => id(p) === id(playerId));
+  if (!me) return null;
+
+  const active = room.status === ROOM_STATUS.ACTIVE;
+  const alive = active && me.status === ALIVE;
+  const isHost = id(room.hostPlayerId) === id(me);
+  const asHunter = (alive && snapshot.attempts.find((a) => a.open && id(a.hunterId) === id(me))) || null;
+  // PENDING_DELAY fica de fora: a vítima não pode nem desconfiar do delay.
+  const asVictim =
+    (alive &&
+      snapshot.attempts.find((a) => a.open && id(a.victimId) === id(me) && a.state !== ATTEMPT.PENDING_DELAY)) ||
+    null;
+  const target = (alive && players.find((p) => id(p) === id(me.targetId))) || null;
+  const micro = (alive && snapshot.micros.find((m) => id(m.playerId) === id(me))) || null;
+  const picksPeople = isHost || (alive && me.role === ROLE.SABOTEUR && me.abilityCharges > 0);
+  const people = !active || picksPeople ? players.filter((p) => p.status !== ELIMINATED_WO || !active) : [];
+
+  const view = {
+    appName,
+    serverNow: now,
+    screen: screenFor(room, me, asVictim, asHunter),
+    room: {
+      code: room.code,
+      status: room.status,
+      phase: room.phase,
+      settings: room.settings,
+      startedAt: room.startedAt ?? null,
+      accelerationAt: room.accelerationAt ?? null,
+      suddenDeathAt: room.suddenDeathAt ?? null,
+      tiebreakAt: room.tiebreakAt ?? null,
+      endsAt: room.endsAt ?? null,
+      nextRolesAt: (alive && room.nextRolesAt) || null,
+      sleeping: active && isSleeping(now, room.settings, room.timezone),
+      minPlayers: RULES.MIN_PLAYERS,
+      players: people.map((p) => ({ id: id(p), name: p.realName, isHost: id(p) === id(room.hostPlayerId), isMe: p === me })),
+    },
+    me: {
+      id: id(me),
+      name: me.realName,
+      isHost,
+      status: me.status,
+      // Fantasma não tem mais papel nem poder.
+      role: alive ? me.role : null,
+      roleSince: alive ? me.roleSince : null,
+      abilityCharges: alive ? me.abilityCharges : 0,
+      swapCharges: me.swapCharges + (alive && me.role === ROLE.SURVIVOR ? me.abilityCharges : 0),
+      oathsRemaining: me.oathsRemaining,
+      kills: me.kills,
+      marked: Boolean(me.markedAt),
+      cooldownUntil: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownUntil : null,
+      cooldownReason: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownReason : null,
+      microDone: me.microDone,
+      microPerSwap: RULES.MICRO_PER_SWAP,
+      hints: me.hints.map(({ id: hintId, kind, title, text, at }) => ({ id: hintId, kind, title, text, at })).reverse(),
+    },
+    notices: me.notices.map((n) => ({ id: opaque(n.id), kind: n.kind, title: n.title, text: n.text, at: n.at })),
+    log: snapshot.events.map((e) => ({ id: id(e), type: e.type, text: e.text, at: e.at })),
+  };
+
+  if (alive) {
+    view.target = target && {
+      name: target.realName,
+      marked: Boolean(target.markedAt),
+      hintAvailable: Boolean(target.markedAt) && !target.markHintUsed,
+    };
+    view.mission = me.mission ? { text: me.mission.text, freeSwap: Boolean(me.mission.freeSwap) } : null;
+    view.missionDueAt = me.missionDueAt ?? null;
+    view.hunting = asHunter && {
+      state: asHunter.state,
+      missionText: asHunter.missionText,
+      deadlineAt: asHunter.state === ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF ? asHunter.deadlineAt : null,
+    };
+    view.accused = asVictim && {
+      state: asVictim.state,
+      missionText: asVictim.missionText,
+      proofText: asVictim.state === ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT ? asVictim.hunterProofText : null,
+      deadlineAt: asVictim.state === ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF ? null : asVictim.deadlineAt,
+    };
+    view.micro = micro && { text: micro.text, expiresAt: micro.expiresAt };
+  }
+
+  if (active && me.status !== ALIVE) {
+    view.ghost = {
+      survivors: players.filter((p) => p.status === ALIVE).length,
+      ghosts: players.filter((p) => p.status === GHOST).map((p) => ({ id: id(p), name: p.realName, isMe: p === me })),
+      haunting: me.haunting ? { text: me.haunting.text } : null,
+    };
+  }
+
+  if (active && room.tiebreakActive) {
+    view.tiebreak = {
+      votingEndsAt: room.votingEndsAt,
+      canVote: me.status !== ELIMINATED_WO,
+      candidates: players.filter((p) => p.status === ALIVE).map((p) => ({ id: id(p), name: p.realName, isMe: p === me })),
+      myVote: id(snapshot.votes.find((v) => id(v.voterId) === id(me))?.candidateId),
+      votesCast: snapshot.votes.length,
+    };
+  }
+
+  if (snapshot.dossier) view.dossier = snapshot.dossier;
+  return view;
+}
