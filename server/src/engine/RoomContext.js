@@ -16,6 +16,15 @@ const ignoreDuplicates = (err) => {
   if (!onlyDuplicates) throw err;
 };
 
+/**
+ * Espera todas as gravações terminarem, mesmo que uma falhe. Se a sala fosse
+ * liberada na primeira falha, a próxima operação leria dados pela metade.
+ */
+async function saveAll(docs) {
+  const failed = (await Promise.allSettled(docs.map((d) => d.save()))).find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
 export class RoomContext {
   static async load(roomId, now) {
     const [room, players, attempts] = await Promise.all([
@@ -116,8 +125,8 @@ export class RoomContext {
     // Quem morreu é gravado antes de quem herda.
     const dead = touched.filter((p) => p.status !== PLAYER_STATUS.ALIVE);
     const living = touched.filter((p) => p.status === PLAYER_STATUS.ALIVE);
-    await Promise.all(dead.map((p) => p.save()));
-    await Promise.all(living.map((p) => p.save()));
+    await saveAll(dead);
+    await saveAll(living);
 
     if (this.events.length) await GameEvent.insertMany(this.events, { ordered: false }).catch(ignoreDuplicates);
     if (this.messages.length) await messenger.enqueue(this.room, this.messages, this.now);

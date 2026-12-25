@@ -2,6 +2,7 @@ import { WifiOff } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Toasts } from './components/Toasts.jsx';
 import { Button } from './components/ui.jsx';
+import { tabStore } from './lib/api.js';
 import { GameContext } from './lib/format.js';
 import { useGame } from './lib/useGame.js';
 import { usePush } from './lib/usePush.js';
@@ -55,11 +56,10 @@ function Game() {
   const [invite, setInvite] = useState(invitedTo);
   const [suggested] = useState(installedFor);
   const [flash, setFlash] = useState(null);
-  const [discreet, setDiscreetState] = useState(() => sessionStorage.getItem(DISCREET_KEY) === '1');
+  const [discreet, setDiscreetState] = useState(() => tabStore.get(DISCREET_KEY) === '1');
 
   const setDiscreet = useCallback((on) => {
-    if (on) sessionStorage.setItem(DISCREET_KEY, '1');
-    else sessionStorage.removeItem(DISCREET_KEY);
+    tabStore.set(DISCREET_KEY, on ? '1' : null);
     setDiscreetState(on);
   }, []);
 
@@ -115,9 +115,9 @@ function Game() {
     content = (
       <Splash>
         <WifiOff className="size-8" aria-hidden />
-        <p>Não conseguimos falar com o servidor.</p>
+        <p>Não conseguimos falar com o servidor. Tentando de novo…</p>
         <Button variant="quiet" className="max-w-60" onClick={game.refresh}>
-          Tentar de novo
+          Tentar agora
         </Button>
       </Splash>
     );

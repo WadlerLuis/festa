@@ -28,6 +28,10 @@ console.info(
   }[mode]}`,
 );
 
+// Um erro solto em segundo plano não pode derrubar a festa: a sala se recupera no
+// próximo passo do relógio.
+process.on('unhandledRejection', (err) => console.error('[processo] erro não tratado:', err));
+
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, async () => {

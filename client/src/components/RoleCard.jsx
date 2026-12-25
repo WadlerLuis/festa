@@ -1,5 +1,6 @@
 import { CircleCheck, CircleX, Heart } from 'lucide-react';
 import { useState } from 'react';
+import { store } from '../lib/api.js';
 import { ROLES, countdown, useGameContext, useNow } from '../lib/format.js';
 import { RoleIcon } from './Roles.jsx';
 import { Badge, Button, Card, Sheet, cx } from './ui.jsx';
@@ -8,9 +9,9 @@ const SEEN = 'role-seen';
 
 /** Depois de uma troca, o cartão fica em destaque até a pessoa confirmar que viu. */
 function useUnseenRole({ me, room }) {
-  const [seen, setSeen] = useState(() => localStorage.getItem(SEEN));
+  const [seen, setSeen] = useState(() => store.get(SEEN));
   const markSeen = () => {
-    localStorage.setItem(SEEN, me.roleSince);
+    store.set(SEEN, me.roleSince);
     setSeen(me.roleSince);
   };
   return [me.roleSince !== room.startedAt && me.roleSince !== seen, markSeen];

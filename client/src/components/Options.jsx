@@ -1,6 +1,6 @@
 import { Link, LogOut, UserMinus } from 'lucide-react';
 import { useState } from 'react';
-import { copyText, useGameContext } from '../lib/format.js';
+import { copyText, maskPhone, useGameContext } from '../lib/format.js';
 import { DeliveryCard } from './Delivery.jsx';
 import { PushCard } from './Push.jsx';
 import { Button, Card, HoldBar, Sheet } from './ui.jsx';
@@ -31,6 +31,7 @@ export function KickSheet({ target, onClose }) {
 export function OptionsPanel() {
   const { state, run, token, forget, flash } = useGameContext();
   const [leaving, setLeaving] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [kicking, setKicking] = useState(null);
   const alive = state.me.status === 'ALIVE';
   const others = state.room.players.filter((p) => !p.isMe);
@@ -45,12 +46,14 @@ export function OptionsPanel() {
       <Card className="space-y-3">
         <h2 className="display text-2xl">Sua conta</h2>
         <p className="text-sm text-muted">
-          Você entrou como <strong className="text-text">{state.me.name}</strong>. Para trocar de aparelho, abra o seu link nele.
+          Você entrou como <strong className="text-text">{state.me.name}</strong>, com o WhatsApp{' '}
+          <strong className="tnum whitespace-nowrap text-text">{maskPhone(state.me.whatsapp)}</strong>. Para voltar em qualquer aparelho, entre na sala{' '}
+          {state.room.code} com esse número ou abra o seu link.
         </p>
         <Button variant="quiet" onClick={copyAccess}>
           <Link className="size-4" aria-hidden /> Copiar meu link de acesso
         </Button>
-        <Button variant="outline" onClick={forget}>
+        <Button variant="outline" onClick={() => setSigningOut(true)}>
           <LogOut className="size-4" aria-hidden /> Sair deste aparelho
         </Button>
       </Card>
@@ -84,6 +87,15 @@ export function OptionsPanel() {
         </Card>
       )}
 
+      <Sheet open={signingOut} onClose={() => setSigningOut(false)} title="Sair deste aparelho?">
+        <p className="mb-5 text-muted">
+          Você continua no jogo. Para voltar, entre na sala <strong className="text-text">{state.room.code}</strong> com o WhatsApp{' '}
+          <strong className="tnum whitespace-nowrap text-text">{maskPhone(state.me.whatsapp)}</strong>. Anote antes de sair.
+        </p>
+        <Button variant="danger" onClick={forget}>
+          Sair deste aparelho
+        </Button>
+      </Sheet>
       <Sheet open={leaving} onClose={() => setLeaving(false)} title="Desistir da partida?">
         <p className="mb-5 text-muted">Não dá para voltar atrás. Você ainda vai poder ver o Dossiê Final quando o jogo acabar.</p>
         <HoldBar label="Segure por 2s para sair" onComplete={() => run('/room/leave')} />

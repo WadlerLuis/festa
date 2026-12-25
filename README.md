@@ -74,7 +74,7 @@ server/src
 ├── services/whatsapp.js    fila persistente e envio pela Evolution API
 ├── services/push.js        avisos no celular (Web Push)
 ├── services/podium.js      imagem com os 3 últimos sobreviventes
-├── data/missionsSeed.js    91 missões
+├── data/missionsSeed.js    213 missões
 └── models/                 schemas do MongoDB
 client/src
 ├── screens/                uma tela por estado (`state.screen` vem do servidor)
@@ -116,7 +116,7 @@ Qualquer estado aberto vai para `VOIDED` quando a tentativa perde o sentido: W.O
 - Quem cumpre a missão recebe outra contra o mesmo alvo, para somar pontos. Espera antes de tentar de novo: 15 min no Aquecimento, 5 min na Aceleração, nenhuma na Morte Súbita, e nunca mais que 1/3 do relógio da rodada.
 - O próprio jogo também troca missões de surpresa, com o mesmo aviso do Alarme do Sabotador e na mesma quantidade, para ninguém saber se foi uma pessoa. Nada disso passa pelo WhatsApp.
 - Cada pessoa tem 1 Juramento para a partida inteira.
-- Fica Marcado quem passa 20% da partida sem cumprir nenhuma missão, a partir da Aceleração.
+- Fica Marcado quem passa 20% da partida (sem contar a soneca) sem cumprir nenhuma missão, a partir da Aceleração.
 - O desempate abre 30 min antes do fim, ou no início da Morte Súbita em partidas curtas. A votação fecha 1 min antes do fim. Empate se resolve por pontos, depois por vidas, depois por missões cumpridas, depois por ordem de entrada.
 - No desempate, os prazos de resposta caem para 3 min e os cooldowns para no máximo 1 min.
 - O fim do jogo tem data e hora exatas, entre 1 h e 72 h depois do início. As fases são calculadas sobre esse intervalo.

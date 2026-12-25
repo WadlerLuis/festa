@@ -135,6 +135,11 @@ export const MSG = {
     title: 'Você saiu na rodada',
     text: 'Você tinha menos pontos entre quem não cumpriu a missão. Agora você é um Fantasma. Não conte para ninguém.',
   }),
+  newHost: () => ({
+    kind: 'HOST',
+    title: 'Agora você é o anfitrião',
+    text: 'O anfitrião anterior saiu do jogo. Em Opções, você pode remover quem foi embora da festa.',
+  }),
   newTargetByWO: () => ({
     kind: 'NEW_TARGET',
     title: 'Seu alvo saiu do jogo',

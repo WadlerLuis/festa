@@ -1,4 +1,4 @@
-import { Check, Copy, LogOut, MessageCircle, UserMinus } from 'lucide-react';
+import { Check, Copy, LogOut, MessageCircle, Moon, UserMinus } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { Circle } from '../components/Circle.jsx';
@@ -6,8 +6,8 @@ import { AppOnlyNotice } from '../components/Delivery.jsx';
 import { PushCard } from '../components/Push.jsx';
 import { KickSheet } from '../components/Options.jsx';
 import { RoleList } from '../components/Roles.jsx';
-import { Badge, Button, Card, Select, Sheet, Toggle } from '../components/ui.jsx';
-import { copyText, duration, endLabel, hour, livesLabel, toLocalInput, useGameContext, useNow } from '../lib/format.js';
+import { Badge, Banner, Button, Card, Select, Sheet, Toggle } from '../components/ui.jsx';
+import { copyText, duration, endLabel, hour, livesLabel, maskPhone, toLocalInput, useGameContext, useNow } from '../lib/format.js';
 
 const options = (values, label) => values.map((value) => ({ value, label: label(value) }));
 /** Garante que o valor atual apareça mesmo se não estiver entre os sugeridos. */
@@ -89,6 +89,19 @@ function Forecast() {
   );
 }
 
+/** A soneca para o jogo: numa festa que vira a noite, isso estragaria tudo. */
+function SleepWarning() {
+  const { pausedNow, pausedAtEnd } = useGameContext().state.room.forecast;
+  if (!pausedNow && !pausedAtEnd) return null;
+  return (
+    <Banner tone="amber" icon={Moon}>
+      {pausedNow
+        ? 'Agora já é horário de soneca: o jogo começaria parado. Se a festa continua, desligue a soneca.'
+        : 'O fim do jogo cai dentro da soneca, com tudo parado. Desligue a soneca ou mude um dos horários.'}
+    </Banner>
+  );
+}
+
 function Settings() {
   const { state, run } = useGameContext();
   // Mostra a escolha na hora; se o servidor recusar, volta para o valor dele.
@@ -111,7 +124,7 @@ function Settings() {
       <Row label="Prazo para responder" hint="Vale para aceitar, contestar e provar.">
         <Select value={s.responseTimeoutMin} onChange={(v) => set({ responseTimeoutMin: v })} options={options(withCurrent(RESPONSES, s.responseTimeoutMin), (m) => `${m} min`)} />
       </Row>
-      <Toggle checked={s.sleepWindowEnabled} onChange={(v) => set({ sleepWindowEnabled: v })} label="Horário de soneca" hint="Os prazos param e ninguém perde dormindo." />
+      <Toggle checked={s.sleepWindowEnabled} onChange={(v) => set({ sleepWindowEnabled: v })} label="Horário de soneca" hint="O relógio e os prazos param. Se a festa vai virar a noite, desligue." />
       {s.sleepWindowEnabled && (
         <Row label="Dormindo das">
           <Select value={s.sleepStartHour} onChange={(v) => set({ sleepStartHour: v })} options={HOURS} />
@@ -119,6 +132,7 @@ function Settings() {
           <Select value={s.sleepEndHour} onChange={(v) => set({ sleepEndHour: v })} options={HOURS} />
         </Row>
       )}
+      <SleepWarning />
       <Toggle
         checked={s.whatsappNewMissions}
         onChange={(v) => set({ whatsappNewMissions: v })}
@@ -247,6 +261,10 @@ export function Lobby() {
             </li>
           ))}
         </ul>
+        <p className="mt-3 border-t border-line pt-3 text-sm text-muted">
+          Você entrou com o WhatsApp <strong className="tnum whitespace-nowrap text-text">{maskPhone(me.whatsapp)}</strong>. É com ele que você volta se o app fechar. Se estiver
+          errado, saia da sala e entre de novo.
+        </p>
       </Card>
 
       {!askPush && <PushCard />}
@@ -277,6 +295,9 @@ export function Lobby() {
         <p className="mb-5 text-muted">
           Cada um começa com {livesLabel(room.settings.lives)}, e o jogo termina {endLabel(room.settings.endsAt)}. Depois do sorteio, ninguém novo entra e a configuração não muda mais.
         </p>
+        <div className="mb-5 empty:hidden">
+          <SleepWarning />
+        </div>
         <Button onClick={() => run('/room/start')}>Sortear alvos e começar</Button>
       </Sheet>
       <KickSheet target={kicking} onClose={() => setKicking(null)} />

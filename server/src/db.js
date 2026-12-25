@@ -4,7 +4,7 @@ import * as models from './models/index.js';
 
 export async function connectDb(uri, dbName) {
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri, { dbName, serverSelectionTimeoutMS: 10_000, maxPoolSize: 10 });
+  await mongoose.connect(uri, { dbName, serverSelectionTimeoutMS: 10_000, socketTimeoutMS: 30_000, maxPoolSize: 10 });
   // Os índices únicos fazem parte das regras: o servidor só sobe com eles prontos.
   await Promise.all(Object.values(models).map((m) => m.init()));
 }

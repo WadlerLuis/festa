@@ -105,7 +105,7 @@ export function Entry({ invite, suggested, farewell, currentRoom, onStay, onEnte
               <input id={id} value={realName} onChange={(e) => setRealName(e.target.value)} className={inputClass} placeholder="Tia Conceição" maxLength={40} autoComplete="name" required />
             )}
           </Field>
-          <Field label="WhatsApp" hint="Os avisos do jogo chegam por aqui. Se cair, entre com o mesmo número para voltar.">
+          <Field label="WhatsApp" hint="Cada pessoa usa o seu. Confira bem: é com ele que você volta se o app fechar ou o celular mudar.">
             {(id) => (
               <input
                 id={id}

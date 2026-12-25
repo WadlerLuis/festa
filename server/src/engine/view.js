@@ -88,7 +88,14 @@ function forecast(room, count, now) {
   const people = Math.max(count, RULES.MIN_PLAYERS);
   const rounds = (people - 1) * settings.lives;
   const awake = Math.max(0, awakeBetween(now, settings.endsAt, settings, room.timezone) - RULES.TIEBREAK_BEFORE_END_MS);
-  return { rounds, clockMs: roundLength({ left: awake, losses: rounds, alive: people }), tight: awake / rounds < 30 * MIN };
+  return {
+    rounds,
+    clockMs: roundLength({ left: awake, losses: rounds, alive: people }),
+    tight: awake / rounds < 30 * MIN,
+    // A soneca para o jogo: quem começa ou termina dentro dela precisa saber antes.
+    pausedNow: isSleeping(now, settings, room.timezone),
+    pausedAtEnd: isSleeping(settings.endsAt, settings, room.timezone),
+  };
 }
 
 /** Só o anfitrião vê a entrega do último aviso: é quem pode reenviar ou avisar no grupo. */
@@ -148,6 +155,7 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
     me: {
       id: id(me),
       name: me.realName,
+      whatsapp: me.whatsapp,
       isHost,
       status: me.status,
       // Fantasma não tem mais papel nem poder.

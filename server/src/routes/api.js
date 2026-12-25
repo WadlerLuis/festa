@@ -25,8 +25,9 @@ const limiter = (windowMs, limit, message, keyGenerator = visitorKey) =>
 export function createApi({ engine, whatsapp, push, config, clock }) {
   const api = Router();
 
-  // Numa festa, todos saem pelo mesmo Wi-Fi: o limite por IP precisa de folga.
-  const entryLimit = limiter(10 * 60_000, 120, 'Muitas tentativas. Espere alguns minutos.');
+  // Numa festa, todos saem pelo mesmo Wi-Fi: 60 pessoas abrindo o convite, errando o
+  // número e recarregando a página passam fácil de 200 pedidos.
+  const entryLimit = limiter(10 * 60_000, 900, 'Muitas tentativas. Espere alguns minutos.');
   const actionLimit = limiter(60_000, 90, 'Calma! Espere alguns segundos.', (req) => String(req.player._id));
   const testLimit = limiter(60_000, 4, 'Espere um minuto para testar de novo.', (req) => String(req.player._id));
 
@@ -123,7 +124,7 @@ export function createApi({ engine, whatsapp, push, config, clock }) {
   });
 
   act.post('/onboarded', command((me) => engine.markOnboarded(me)));
-  act.post('/kill/claim', command((me) => engine.claimKill(me)));
+  act.post('/kill/claim', command((me, { mission }) => engine.claimKill(me, mission)));
   act.post('/kill/respond', command((me, { action }) => engine.respond(me, action)));
   act.post('/kill/proof', command((me, { text }) => engine.submitProof(me, text)));
   act.post('/kill/retreat', command((me) => engine.retreat(me)));

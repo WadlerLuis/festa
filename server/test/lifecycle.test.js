@@ -20,7 +20,7 @@ describe('lobby', () => {
   it('mesmo WhatsApp volta para o mesmo jogador, até com a partida em andamento', async () => {
     const { player: host, room: r } = await world.engine.createRoom({ realName: 'Ana', whatsapp: '65 98888-0001' });
     const first = await world.engine.joinRoom(r.code, { realName: 'Beto', whatsapp: '65988880002' });
-    const again = await world.engine.joinRoom(r.code.toLowerCase(), { realName: 'Outro Nome', whatsapp: '+55 (65) 98888-0002' });
+    const again = await world.engine.joinRoom(r.code.toLowerCase(), { realName: 'Beto Lima', whatsapp: '+55 (65) 98888-0002' });
     expect(again.restored).toBe(true);
     expect(again.player.token).toBe(first.player.token);
     await expect(world.engine.joinRoom(r.code, { realName: 'BETO', whatsapp: '65988880003' })).rejects.toMatchObject({ code: 'NAME_TAKEN' });

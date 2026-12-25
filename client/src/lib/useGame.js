@@ -67,6 +67,13 @@ export function useGame() {
     refresh();
   }, [refresh]);
 
+  // Servidor fora do ar por um instante (uma atualização, por exemplo): volta sozinho.
+  useEffect(() => {
+    if (status !== 'offline') return undefined;
+    const retry = setInterval(refresh, 5_000);
+    return () => clearInterval(retry);
+  }, [status, refresh]);
+
   useEffect(() => {
     if (!token) return undefined;
     const socket = io({ auth: { token } });
@@ -81,7 +88,12 @@ export function useGame() {
       refresh();
     };
     document.addEventListener('visibilitychange', wake);
-    const poll = setInterval(() => !socket.connected && refresh(), 15_000);
+    const poll = setInterval(() => {
+      if (socket.connected) return;
+      // Se o servidor recusou a conexão, o socket desiste de vez até alguém chamar.
+      if (!socket.active) socket.connect();
+      refresh();
+    }, 15_000);
     return () => {
       document.removeEventListener('visibilitychange', wake);
       clearInterval(poll);

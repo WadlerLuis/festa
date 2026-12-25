@@ -120,6 +120,15 @@ export class GameEngine {
       const { room } = ctx;
       const existing = ctx.players.find((p) => p.whatsapp === phone);
       if (existing) {
+        // Antes do sorteio, um nome bem diferente costuma ser outra pessoa usando o
+        // número de alguém da família. Sem esta recusa, as duas abririam a mesma conta.
+        const firstName = (name) => fold(name).split(/\s+/)[0];
+        if (room.status === ROOM_STATUS.LOBBY && realName && firstName(realName) !== firstName(existing.realName)) {
+          throw new GameError(
+            'WHATSAPP_TAKEN',
+            `Este WhatsApp já está na sala como "${existing.realName}". Se é você, entre com esse nome. Se não, use outro número.`,
+          );
+        }
         ctx.notify(existing, `session:${nanoid(8)}`, MSG.sessionReopened());
         return { player: existing, room, restored: true };
       }
@@ -673,7 +682,8 @@ export class GameEngine {
   }
 
   /** "Cumpri a Missão!" */
-  async claimKill(playerId) {
+  /** `seen` é o texto da missão que a pessoa confirmou na tela. */
+  async claimKill(playerId, seen) {
     return this.#asPlayer(playerId, async (ctx, me) => {
       this.#requireAlive(ctx, me);
       const against = ctx.attemptByVictim(me);
@@ -686,6 +696,10 @@ export class GameEngine {
         throw new GameError('COOLDOWN', 'Você ainda está em cooldown.');
       }
       if (!me.mission) throw new GameError('NO_MISSION', 'Você está sem missão no momento.');
+      // Trocada de surpresa enquanto a confirmação estava aberta: marcaria a missão errada.
+      if (seen !== undefined && seen !== me.mission.text) {
+        throw new GameError('MISSION_CHANGED', 'Sua missão acabou de mudar. Confira a nova antes de marcar.');
+      }
       const attempt = await EliminationAttempt.create({
         roomId: ctx.room._id,
         hunterId: me._id,
@@ -861,22 +875,25 @@ export class GameEngine {
     return between(this.rng, Math.round(base * 0.75), Math.round(base * 1.25));
   }
 
-  async #dispatchMicro(ctx, player) {
-    const colleagues = ctx.players.filter((p) => p !== player && p.status !== ELIMINATED_WO);
-    if (!colleagues.length) return;
-    const colleague = pick(this.rng, colleagues);
-    const drawn = this.#draw(ctx, player, MISSION_CATEGORY.MICRO, player.missionHistory);
-    player.missionHistory.push(drawn.key);
-    await MicroMission.updateMany({ playerId: player._id, status: 'ACTIVE' }, { $set: { status: 'EXPIRED' } });
-    const micro = await MicroMission.create({
-      roomId: ctx.room._id,
-      playerId: player._id,
-      colleagueId: colleague._id,
-      key: drawn.key,
-      text: drawn.text.replaceAll('{NOME}', colleague.realName),
-      expiresAt: ctx.room.nextMicroAt,
+  /** Duas gravações para a sala inteira: uma por pessoa prenderia a sala por segundos. */
+  async #dispatchMicros(ctx) {
+    const micros = ctx.alive().map((player) => {
+      const colleague = pick(this.rng, ctx.players.filter((p) => p !== player && p.status !== ELIMINATED_WO));
+      const drawn = this.#draw(ctx, player, MISSION_CATEGORY.MICRO, player.missionHistory);
+      player.missionHistory.push(drawn.key);
+      return {
+        roomId: ctx.room._id,
+        playerId: player._id,
+        colleagueId: colleague._id,
+        key: drawn.key,
+        text: drawn.text.replaceAll('{NOME}', () => colleague.realName),
+        expiresAt: ctx.room.nextMicroAt,
+      };
     });
-    ctx.notify(player, `micro:${id(micro)}`, NEW_MISSION);
+    await MicroMission.updateMany({ roomId: ctx.room._id, status: 'ACTIVE' }, { $set: { status: 'EXPIRED' } });
+    for (const micro of await MicroMission.insertMany(micros)) {
+      ctx.notify(ctx.player(micro.playerId), `micro:${id(micro)}`, NEW_MISSION);
+    }
   }
 
   async completeMicro(playerId) {
@@ -887,7 +904,8 @@ export class GameEngine {
         { $set: { status: 'DONE', doneAt: ctx.now } },
       );
       if (!micro) throw new GameError('NO_MICRO', 'Essa micro-missão já expirou.');
-      me.microDone += 1;
+      // Contar, em vez de somar, devolve o ponto se uma gravação anterior falhou.
+      me.microDone = await MicroMission.countDocuments({ playerId: me._id, status: 'DONE' });
       return { points: pointsOf(me) };
     });
   }
@@ -958,8 +976,23 @@ export class GameEngine {
     await this.#voidAttemptsOf(ctx, player);
     this.#markEliminated(player, ELIMINATED_WO, ELIMINATION_REASON.WO, ctx.now);
     ctx.log('WO', `wo:${id(player)}`, LOG.wo());
+    this.#ensureHost(ctx);
     this.#relink(ctx);
     await this.#checkVictory(ctx);
+  }
+
+  /**
+   * Sem anfitrião, ninguém mais poderia remover quem foi embora. O posto passa para
+   * quem entrou primeiro, vivo ou fantasma: assim ele não conta nada sobre ninguém.
+   */
+  #ensureHost(ctx) {
+    const { room } = ctx;
+    const host = ctx.player(room.hostPlayerId);
+    if (host && host.status !== ELIMINATED_WO) return;
+    const next = ctx.players.find((p) => p.status !== ELIMINATED_WO);
+    if (!next) return;
+    room.hostPlayerId = next._id;
+    ctx.notify(next, `host:${id(next)}`, MSG.newHost());
   }
 
   async vote(playerId, candidateId) {
@@ -1045,6 +1078,7 @@ export class GameEngine {
 
       // 1. Recuperação: termina o que uma queda deixou pela metade.
       for (const a of ctx.attempts.filter((x) => !x.settled)) await this.#applyEffects(ctx, a);
+      this.#ensureHost(ctx);
       this.#relink(ctx);
 
       // 2. Fases, desempate e troca de papéis.
@@ -1145,10 +1179,12 @@ export class GameEngine {
   #markIdlePlayers(ctx) {
     const { room, now } = ctx;
     if (room.phase === PHASE.WARMUP) return;
-    const limit = Math.max(RULES.MARK_AFTER_MIN_MS, (room.endsAt - room.startedAt) * RULES.MARK_AFTER_FRACTION);
+    // Só conta o tempo acordado: senão, todos acordariam Marcados.
+    const awake = (from, to) => awakeBetween(from, to, room.settings, room.timezone);
+    const limit = Math.max(RULES.MARK_AFTER_MIN_MS, awake(room.startedAt, room.endsAt) * RULES.MARK_AFTER_FRACTION);
     let marked = 0;
     for (const p of ctx.alive()) {
-      if (p.markedAt || now - (p.lastKillAt ?? room.startedAt) < limit) continue;
+      if (p.markedAt || awake(p.lastKillAt ?? room.startedAt, now) < limit) continue;
       p.markedAt = now;
       p.markHintUsed = false;
       const key = `mark:${id(p)}:${p.kills}`;
@@ -1167,10 +1203,12 @@ export class GameEngine {
     // Ninguém é acordado por uma micro-missão: na soneca, a onda fica para depois.
     if (isSleeping(now, room.settings, room.timezone)) {
       room.nextMicroAt = addAwakeTime(now, between(this.rng, MIN, 20 * MIN), room.settings, room.timezone);
+      // A micro-missão atual continua valendo até lá, e a contagem dela também.
+      await MicroMission.updateMany({ roomId: room._id, status: 'ACTIVE' }, { $set: { expiresAt: room.nextMicroAt } });
       return;
     }
     room.nextMicroAt = plus(now, this.#microIntervalMs(ctx));
-    for (const p of ctx.alive()) await this.#dispatchMicro(ctx, p);
+    await this.#dispatchMicros(ctx);
     if (room.settings.whatsappNewMissions) this.#requestBroadcast(ctx);
   }
 }

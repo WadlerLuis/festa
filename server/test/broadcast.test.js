@@ -69,6 +69,8 @@ describe('avisos por WhatsApp', () => {
   it('só o anfitrião vê quem ficou sem a mensagem; a própria pessoa também fica sabendo', async () => {
     const { roomId, hostId, p } = await startGame(world, 4);
     const other = p.find((x) => String(x) !== String(hostId));
+    // O entregador ainda pode estar gravando: a falha simulada vem depois dele.
+    while (await WhatsappMessage.exists({ roomId, status: 'QUEUED' })) await new Promise((r) => setTimeout(r, 10));
     await WhatsappMessage.updateOne({ roomId, playerId: other }, { $set: { status: 'FAILED', reason: 'NUMBER' } });
     const { realName } = await player(other);
     const host = (await viewOf(world, roomId, hostId)).whatsapp;

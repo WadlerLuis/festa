@@ -2,7 +2,7 @@ import { cx } from './ui.jsx';
 
 const initials = (name) => {
   const words = name.split(' ');
-  return (words[0][0] + (words.length > 1 ? words.at(-1)[0] : (words[0][1] ?? ''))).toUpperCase();
+  return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : (words[0][1] ?? ''))).toUpperCase();
 };
 
 /** O círculo da sala: cada pessoa que entra ocupa um lugar no anel. */

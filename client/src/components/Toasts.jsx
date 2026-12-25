@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { store } from '../lib/api.js';
 import { cx } from './ui.jsx';
 
 const SEEN_KEY = 'co.lastNotice';
@@ -7,20 +8,20 @@ const HAS_OWN_SCREEN = new Set(['WELCOME', 'GAME_STARTED', 'VICTIM_ALERT', 'PROO
 
 export function Toasts({ flash, notices }) {
   const [queue, setQueue] = useState([]);
-  const lastSeen = useRef(localStorage.getItem(SEEN_KEY));
+  const lastSeen = useRef(store.get(SEEN_KEY));
 
   useEffect(() => {
     if (flash) setQueue((q) => [...q.filter((t) => t.title !== flash.title), flash].slice(-3));
   }, [flash]);
 
   useEffect(() => {
-    const newest = notices?.at(-1);
+    const newest = notices?.[notices.length - 1];
     if (!newest || newest.id === lastSeen.current) return;
     const from = notices.findIndex((n) => n.id === lastSeen.current);
     // Primeira visita neste aparelho: mostra só o aviso mais recente.
     const fresh = (from >= 0 ? notices.slice(from + 1) : [newest]).filter((n) => !HAS_OWN_SCREEN.has(n.kind));
     lastSeen.current = newest.id;
-    localStorage.setItem(SEEN_KEY, newest.id);
+    store.set(SEEN_KEY, newest.id);
     if (fresh.length) setQueue((q) => [...q, ...fresh].slice(-3));
   }, [notices]);
 

@@ -22,15 +22,16 @@ function TargetCard() {
   const { state, run } = useGameContext();
   const now = useNow();
   const [shown, setShown] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  // A missão que a pessoa está confirmando: ela pode mudar com a pergunta aberta.
+  const [confirming, setConfirming] = useState(null);
   const { me, target, mission, hunting, round, room } = state;
   const [min, max] = [room.settings.eliminationDelayMinSec, room.settings.eliminationDelayMaxSec].map((s) => seconds(s));
   const cooling = me.cooldownUntil && Date.parse(me.cooldownUntil) > now;
 
   const claim = async () => {
-    setConfirming(false);
+    setConfirming(null);
     setShown(false);
-    await run('/kill/claim');
+    await run('/kill/claim', { mission: confirming });
   };
 
   return (
@@ -64,7 +65,7 @@ function TargetCard() {
             Missão marcada. Aja naturalmente: a pessoa só é avisada entre {min} e {max} depois.
           </Banner>
         ) : (
-          <Button onClick={() => setConfirming(true)} disabled={cooling || !mission || round.over}>
+          <Button onClick={() => setConfirming(mission.text)} disabled={cooling || !mission || round.over}>
             <Crosshair className="size-5" aria-hidden />
             {round.over ? 'Rodada encerrada' : cooling ? `Aguarde ${countdown(me.cooldownUntil, now)}` : 'Cumpri a Missão!'}
           </Button>
@@ -82,13 +83,14 @@ function TargetCard() {
         )}
       </div>
 
-      <Sheet open={confirming} onClose={() => setConfirming(false)} title="Aconteceu mesmo?">
-        <p className="mb-5 text-muted">
+      <Sheet open={Boolean(confirming)} onClose={() => setConfirming(null)} title="Aconteceu mesmo?">
+        <p className="text-lg leading-snug">{confirming}</p>
+        <p className="mt-3 mb-5 text-muted">
           A pessoa será avisada entre {min} e {max} depois e pode contestar. Se contestar, você vai precisar provar com um detalhe da cena.
         </p>
         <div className="space-y-3">
           <Button onClick={claim}>Sim, cumpri a missão</Button>
-          <Button variant="outline" onClick={() => setConfirming(false)}>
+          <Button variant="outline" onClick={() => setConfirming(null)}>
             Ainda não
           </Button>
         </div>

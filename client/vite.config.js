@@ -25,6 +25,7 @@ export default defineConfig(({ mode, command }) => {
         '/socket.io': { target: backend, ws: true },
       },
     },
-    build: { target: 'es2022', chunkSizeWarningLimit: 700 },
+    // Celular antigo também joga: sem isto, um iPhone parado no iOS 15 abriria uma página em branco.
+    build: { target: ['es2020', 'safari14', 'chrome87'], chunkSizeWarningLimit: 700 },
   };
 });

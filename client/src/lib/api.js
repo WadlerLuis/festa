@@ -2,23 +2,27 @@
 const TOKEN_KEY = 'co.playerToken';
 const ROOM_KEY = 'co.roomCode';
 
-export const store = {
+// Com o armazenamento bloqueado no navegador, só de ler já dá erro. O jogo segue sem
+// ele: o cookie segura a sessão.
+const guarded = (area) => ({
   get: (k) => {
     try {
-      return localStorage.getItem(k);
+      return area().getItem(k);
     } catch {
       return null;
     }
   },
   set: (k, v) => {
     try {
-      if (v === null) localStorage.removeItem(k);
-      else localStorage.setItem(k, v);
+      if (v === null) area().removeItem(k);
+      else area().setItem(k, v);
     } catch {
-      /* navegação privada: o cookie segura a sessão */
+      /* fica só na memória */
     }
   },
-};
+});
+export const store = guarded(() => localStorage);
+export const tabStore = guarded(() => sessionStorage);
 
 export const session = {
   get token() {

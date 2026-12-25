@@ -96,6 +96,16 @@ describe('sessão', () => {
     expect(again.json.token).toBe(json.token);
   });
 
+  it('60 pessoas no mesmo Wi-Fi entram sem esbarrar no limite de uso', async () => {
+    const { code } = await lobby(['Rui']);
+    // Cada uma abre o convite, recarrega, erra e tenta de novo.
+    for (let i = 0; i < 12; i += 1) {
+      const some = await Promise.all(Array.from({ length: 20 }, () => call('GET', `/rooms/${code}`)));
+      expect(some.map((r) => r.status)).toEqual(Array(20).fill(200));
+    }
+    expect((await call('POST', `/rooms/${code}/join`, { body: guest('Sol') })).status).toBe(200);
+  });
+
   it('recusa sessão inválida e entrada malformada', async () => {
     expect((await call('GET', '/session')).status).toBe(401);
     expect((await call('GET', '/session', { token: 'x'.repeat(32) })).status).toBe(401);
@@ -107,7 +117,8 @@ describe('sessão', () => {
   it('nenhum token de outro jogador aparece no estado', async () => {
     const { host, others } = await lobby(['Caio', 'Duda', 'Edu']);
     const { json } = await call('GET', '/session', { token: others[0].token });
-    const text = JSON.stringify(json.state);
+    // O único número que a pessoa vê é o dela.
+    const text = JSON.stringify(json.state).replace(json.state.me.whatsapp, '');
     for (const secret of [host.token, others[0].token, others[1].token, '5565977']) expect(text).not.toContain(secret);
   });
 });
