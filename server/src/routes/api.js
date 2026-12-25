@@ -22,7 +22,7 @@ const limiter = (windowMs, limit, message, keyGenerator = visitorKey) =>
     handler: (_req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message } }),
   });
 
-export function createApi({ engine, whatsapp, config, clock }) {
+export function createApi({ engine, whatsapp, push, config, clock }) {
   const api = Router();
 
   // Numa festa, todos saem pelo mesmo Wi-Fi: o limite por IP precisa de folga.
@@ -46,13 +46,13 @@ export function createApi({ engine, whatsapp, config, clock }) {
 
   /** Executa um comando do jogador e responde com o estado atualizado. */
   const command = (run) => async (req, res) => {
-    const result = await run(req.player._id, req.body ?? {});
+    const result = await run(req.player._id, req.body ?? {}, req.player);
     res.json({ result: result ?? null, state: await stateOf(req.player) });
   };
 
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/config', (_req, res) =>
-    res.json({ appName: config.appName, baseUrl: config.appBaseUrl, city: config.discreetCity, timezone: config.timezone }),
+    res.json({ appName: config.appName, baseUrl: config.appBaseUrl, city: config.discreetCity, timezone: config.timezone, pushKey: push.publicKey }),
   );
 
   /* Entrada */
@@ -105,6 +105,8 @@ export function createApi({ engine, whatsapp, config, clock }) {
     await whatsapp.retry(room._id);
     res.json({ result: null, state: await stateOf(req.player) });
   });
+  act.post('/push/subscribe', command((_me, body, player) => push.subscribe(player, body)));
+  act.post('/push/unsubscribe', command((_me, body, player) => push.unsubscribe(player, body)));
   // A mesma imagem que vai por WhatsApp no fim, para quem não recebeu.
   act.get('/room/podium.png', async (req, res) => {
     const over = await Room.exists({ _id: req.player.roomId, status: ROOM_STATUS.FINISHED });

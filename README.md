@@ -72,6 +72,7 @@ server/src
 │   ├── time.js             fases, relógio das rodadas, prazos e soneca
 │   └── messages.js         textos do app, avisos de WhatsApp e log
 ├── services/whatsapp.js    fila persistente e envio pela Evolution API
+├── services/push.js        avisos no celular (Web Push)
 ├── services/podium.js      imagem com os 3 últimos sobreviventes
 ├── data/missionsSeed.js    91 missões
 └── models/                 schemas do MongoDB
@@ -85,6 +86,7 @@ client/src
 - **Queda no meio de uma ação não corrompe a partida.** A transição é gravada primeiro com `settled: false`; os efeitos são idempotentes e o próximo tick termina o que faltou.
 - **WhatsApp sem pistas.** Os envios saem do número de alguém que também joga, então a mensagem é a mesma para a sala inteira, sem nome, papel, missão ou resultado, e leva só o link comum da sala. Avisos próximos são agrupados (cerca de um a cada 15 min, ou menos se a rodada for curta) e esperam o fim da soneca. A única exceção é o fim do jogo, quando todos recebem a imagem do pódio. Se a imagem falhar, vai só o texto.
 - **O jogo não depende do WhatsApp.** Todo aviso geral também fica no app, em Log da Sala, igual para todos, e a imagem do pódio pode ser aberta no Dossiê Final por qualquer pessoa da sala. Quando um envio falha, o anfitrião vê para quem não chegou e pode tentar de novo ou mandar a mesma mensagem no grupo. Sem os dados da Evolution API, o servidor sobe do mesmo jeito, com os avisos só no app.
+- **Avisos no celular.** Quem permitir recebe os avisos gerais como notificação, mesmo com o app fechado e mesmo se o WhatsApp falhar. É o mesmo texto genérico, na mesma hora, para todos. No Android funciona direto no Chrome; no iPhone (iOS 16.4 ou mais novo), só com o app na Tela de Início, e o próprio app mostra os passos. Não precisa configurar nada: o servidor cria as chaves no primeiro uso e guarda no banco (coleção `appsecrets`). Apagar essa coleção desliga os avisos de cada pessoa até ela abrir o app de novo.
 - **Conexão ruim.** Se o WebSocket cair, o app busca o estado por HTTP a cada 15 s e sempre que a tela volta a ficar visível.
 - **Soneca.** O prazo já é calculado pulando a janela, então não há nada para pausar ou retomar.
 

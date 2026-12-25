@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { Player, Room } from '../src/models/index.js';
+import { Player, PushDevice, Room } from '../src/models/index.js';
 import { startServer } from '../src/server.js';
 
 const silent = { info() {}, warn() {}, error() {} };
@@ -164,6 +164,11 @@ describe('servidor', () => {
     expect(bad.headers.get('access-control-allow-origin')).toBeNull();
     const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
     expect(manifest.name).toBe('Festa <Teste>');
+    expect(manifest.start_url).toBe('/');
+    // Instalado no iPhone, o app já abre sabendo a sala. Nada além do código entra ali.
+    const start = async (sala) => (await (await fetch(`${base}/manifest.webmanifest?sala=${sala}`)).json()).start_url;
+    expect(await start('ABC23')).toBe('/?sala=ABC23');
+    expect(await start('%2F%2Fmal')).toBe('/');
   });
 
   it('a imagem do pódio abre no app para todos, mas só no fim', async () => {
@@ -180,6 +185,25 @@ describe('servidor', () => {
       expect(Buffer.from(await res.arrayBuffer()).subarray(1, 4).toString()).toBe('PNG');
     }
     expect((await get('invalido')).status).toBe(401);
+  });
+
+  it('avisos no celular: liga pelo app, e só o anfitrião vê quantos ligaram', async () => {
+    const { host, others } = await lobby(['Ugo', 'Vera', 'Yan']);
+    expect((await call('GET', '/config')).json.pushKey).toBe(server.push.publicKey);
+    const device = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/teste',
+      keys: { p256dh: Buffer.alloc(65, 4).toString('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') },
+    };
+    expect((await call('POST', '/push/subscribe', { body: device })).status).toBe(401);
+    expect((await call('POST', '/push/subscribe', { token: others[0].token, body: { ...device, endpoint: 'https://10.0.0.1/x' } })).status).toBe(400);
+    const on = await call('POST', '/push/subscribe', { token: others[0].token, body: device });
+    expect(on.status).toBe(200);
+    expect(on.json.state.push).toBeNull();
+    const count = async () => (await call('GET', '/session', { token: host.token })).json.state.push;
+    expect(await count()).toEqual({ on: 1, total: 3 });
+    await call('POST', '/push/unsubscribe', { token: others[0].token, body: device });
+    expect(await count()).toEqual({ on: 0, total: 3 });
+    expect(await PushDevice.countDocuments({ endpoint: device.endpoint })).toBe(0);
   });
 
   it('só o anfitrião manda reenviar', async () => {

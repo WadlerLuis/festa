@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { Circle } from '../components/Circle.jsx';
 import { AppOnlyNotice } from '../components/Delivery.jsx';
+import { PushCard } from '../components/Push.jsx';
 import { KickSheet } from '../components/Options.jsx';
 import { RoleList } from '../components/Roles.jsx';
 import { Badge, Button, Card, Select, Sheet, Toggle } from '../components/ui.jsx';
@@ -181,7 +182,9 @@ function WhatsappTest() {
 }
 
 export function Lobby() {
-  const { state, run } = useGameContext();
+  const { state, run, push } = useGameContext();
+  // Quem ainda pode ligar os avisos vê o cartão no topo. Depois de ligar, ele desce.
+  const askPush = push.status === 'OFF' || push.status === 'INSTALL';
   const { room, me } = state;
   const [qr, setQr] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -213,6 +216,7 @@ export function Lobby() {
         </div>
       </Circle>
 
+      {askPush && <PushCard />}
       <Card className="space-y-3">
         <h1 className="display text-2xl">Convide a festa</h1>
         {qr && <img src={qr} alt={`QR Code para entrar na sala ${room.code}`} className="mx-auto w-full max-w-52 rounded-xl" />}
@@ -245,6 +249,7 @@ export function Lobby() {
         </ul>
       </Card>
 
+      {!askPush && <PushCard />}
       <AppOnlyNotice />
       {me.isHost ? <Settings /> : <SettingsSummary />}
       <Card>

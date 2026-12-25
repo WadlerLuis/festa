@@ -1,6 +1,7 @@
 import { BookOpen, Check, Crosshair, Eye, EyeOff, Hourglass, Scale, ScrollText, Search, Settings, ShieldAlert, Shuffle } from 'lucide-react';
 import { useState } from 'react';
 import { DeliveryAlert } from '../components/Delivery.jsx';
+import { PushPrompt } from '../components/Push.jsx';
 import { LogPanel, RulesPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
 import { RoleCard } from '../components/RoleCard.jsx';
@@ -100,7 +101,9 @@ function MicroCard() {
   const { state, run, flash } = useGameContext();
   const now = useNow();
   const { micro } = state;
+  const [confirming, setConfirming] = useState(false);
   const done = async () => {
+    setConfirming(false);
     if (await run('/micro/complete')) flash({ id: Date.now(), title: 'Você ganhou 1 ponto.' });
   };
   return (
@@ -113,7 +116,7 @@ function MicroCard() {
         <>
           <p className="text-lg leading-snug">{micro.text}</p>
           <div className="mt-4 flex items-center gap-4">
-            <Button variant="quiet" className="flex-1" onClick={done}>
+            <Button variant="quiet" className="flex-1" onClick={() => setConfirming(true)}>
               <Check className="size-4" aria-hidden /> Fiz isso
             </Button>
             <span className="tnum text-sm text-muted">Expira em {countdown(micro.expiresAt, now)}</span>
@@ -122,6 +125,20 @@ function MicroCard() {
       ) : (
         <p className="text-muted">A próxima chega em breve. Se deixar passar, você só perde o ponto.</p>
       )}
+
+      {/* Se ela expirar com a pergunta aberta, a pergunta some junto. */}
+      <Sheet open={confirming && Boolean(micro)} onClose={() => setConfirming(false)} title="Fez mesmo? 🥺">
+        <p className="text-lg leading-snug">{micro?.text}</p>
+        <p className="mt-3 mb-5 text-muted">
+          Seja sincero, hein? Mentir é feio. Ninguém vai conferir, mas a sua consciência vai saber. E a sua avó também.
+        </p>
+        <div className="space-y-3">
+          <Button onClick={done}>Fiz, de coração ❤️</Button>
+          <Button variant="outline" onClick={() => setConfirming(false)}>
+            Tá bom, ainda não fiz
+          </Button>
+        </div>
+      </Sheet>
     </Card>
   );
 }
@@ -188,6 +205,7 @@ function MissionTab() {
   return (
     <div className="space-y-4">
       <DeliveryAlert />
+      <PushPrompt />
       {state.accused && (
         <Banner tone="amber" icon={Scale}>
           Sua contestação está em análise. O caçador precisa provar ou recuar.

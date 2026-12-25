@@ -72,7 +72,7 @@ describe('avisos por WhatsApp', () => {
     await WhatsappMessage.updateOne({ roomId, playerId: other }, { $set: { status: 'FAILED', reason: 'NUMBER' } });
     const { realName } = await player(other);
     const host = (await viewOf(world, roomId, hostId)).whatsapp;
-    expect(host.delivery).toMatchObject({ title: 'O jogo começou!', total: 4, problems: [{ name: realName, reason: 'NUMBER' }] });
+    expect(host.delivery).toMatchObject({ title: 'O jogo começou!', total: 4, problems: [{ name: realName, reason: 'NUMBER', push: false }] });
     expect(host.delivery.body).toContain('/room/');
     for (const x of p) {
       const { whatsapp } = await viewOf(world, roomId, x);

@@ -9,6 +9,7 @@ import { createApi } from './routes/api.js';
 import { createDebugApi } from './routes/debug.js';
 
 const DIST = path.join(ROOT_DIR, 'client/dist');
+const ROOM_CODE = /^[A-Z0-9]{5}$/;
 const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 function corsFor(origins) {
@@ -69,13 +70,17 @@ export function createApp(deps) {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } });
   });
 
-  app.get('/manifest.webmanifest', (_req, res) => {
+  app.get('/manifest.webmanifest', (req, res) => {
+    // Instalado no iPhone, o app começa sem sessão: abrir já na sala poupa digitar o código.
+    // O `id` fixo faz o celular tratar todas as salas como o mesmo app.
+    const code = ROOM_CODE.exec(req.query.sala)?.[0];
     res.type('application/manifest+json').json({
       name: config.appName,
       short_name: config.appName,
       description: 'Missões secretas para a sua festa',
       lang: 'pt-BR',
-      start_url: '/',
+      id: '/',
+      start_url: code ? `/?sala=${code}` : '/',
       scope: '/',
       display: 'standalone',
       orientation: 'portrait',

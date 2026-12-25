@@ -9,7 +9,7 @@
  *    vivos.
  */
 import { createHash } from 'node:crypto';
-import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, Room, Vote } from '../models/index.js';
+import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, PushDevice, Room, Vote } from '../models/index.js';
 import { ATTEMPT } from './attemptMachine.js';
 import { MIN, PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
 import { loadDelivery } from './delivery.js';
@@ -27,7 +27,7 @@ export async function loadSnapshot(roomId, now) {
   const room = await Room.findById(roomId).lean();
   if (!room) return null;
   const finished = room.status === ROOM_STATUS.FINISHED;
-  const [players, events, attempts, micros, votes, oaths, delivery] = await Promise.all([
+  const [players, events, attempts, micros, votes, oaths, delivery, pushOn] = await Promise.all([
     Player.find({ roomId }).sort({ _id: 1 }).lean(),
     GameEvent.find({ roomId }).sort({ at: -1, _id: -1 }).limit(60).lean(),
     EliminationAttempt.find(finished ? { roomId } : { roomId, open: true }).sort({ _id: 1 }).lean(),
@@ -35,6 +35,7 @@ export async function loadSnapshot(roomId, now) {
     room.tiebreakActive ? Vote.find({ roomId }).lean() : [],
     finished ? OathLog.find({ roomId }).sort({ timestamp: 1 }).lean() : [],
     room.status === ROOM_STATUS.LOBBY ? null : loadDelivery(roomId),
+    PushDevice.distinct('playerId', { roomId }),
   ]);
   return {
     now,
@@ -45,6 +46,7 @@ export async function loadSnapshot(roomId, now) {
     micros,
     votes,
     delivery,
+    pushOn: new Set(pushOn.map(String)),
     dossier: finished ? buildDossier({ room, players, attempts, oaths }) : null,
   };
 }
@@ -90,7 +92,7 @@ function forecast(room, count, now) {
 }
 
 /** Só o anfitrião vê a entrega do último aviso: é quem pode reenviar ou avisar no grupo. */
-function deliveryFor({ wave, at, kind, body, total, sent, problems }) {
+function deliveryFor({ wave, at, kind, body, total, sent, problems }, pushOn) {
   return {
     id: opaque(wave),
     at,
@@ -98,12 +100,12 @@ function deliveryFor({ wave, at, kind, body, total, sent, problems }) {
     body,
     total,
     sent,
-    problems: problems.map(({ name, reason }) => ({ name, reason })),
+    problems: problems.map(({ playerId, name, reason }) => ({ name, reason, push: pushOn.has(id(playerId)) })),
   };
 }
 
 export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' }) {
-  const { room, players, now, delivery } = snapshot;
+  const { room, players, now, delivery, pushOn } = snapshot;
   const me = players.find((p) => id(p) === id(playerId));
   if (!me) return null;
 
@@ -120,6 +122,8 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
   const micro = (alive && snapshot.micros.find((m) => id(m.playerId) === id(me))) || null;
   const picksPeople = isHost || (alive && me.role === ROLE.SABOTEUR && me.abilityCharges > 0);
   const people = !active || picksPeople ? players.filter((p) => p.status !== ELIMINATED_WO || !active) : [];
+
+  const notified = players.filter((p) => p.status !== ELIMINATED_WO);
 
   const view = {
     appName,
@@ -167,8 +171,10 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
     whatsapp: {
       mode: whatsappMode,
       missedMe: Boolean(delivery?.problems.some((p) => id(p.playerId) === id(me))),
-      delivery: isHost && delivery ? deliveryFor(delivery) : null,
+      delivery: isHost && delivery ? deliveryFor(delivery, pushOn) : null,
     },
+    // Quantas pessoas ligaram as notificações no celular. Só para o anfitrião.
+    push: isHost ? { on: notified.filter((p) => pushOn.has(id(p))).length, total: notified.length } : null,
     log: snapshot.events.map((e) => ({ id: id(e), type: e.type, text: e.text, at: e.at })),
   };
 

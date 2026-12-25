@@ -21,7 +21,8 @@ function Entries({ items }) {
 }
 
 export function LogPanel() {
-  const { state } = useGameContext();
+  const { state, push } = useGameContext();
+  const onPhone = push.status === 'ON';
   const notices = [...state.notices].reverse().slice(0, 12);
   const { mode, missedMe } = state.whatsapp;
   return (
@@ -29,8 +30,9 @@ export function LogPanel() {
       <Card>
         <h2 className="display text-2xl">Avisos gerais</h2>
         <p className="mb-4 text-sm text-muted">
-          {mode === 'ON' ? 'Os mesmos que vão para o WhatsApp de todos.' : 'Eles aparecem só aqui. Abra o app de vez em quando.'}
-          {mode === 'ON' && missedMe && <span className="text-amber"> O último não chegou no seu WhatsApp, então confira o app de vez em quando.</span>}
+          {mode === 'ON' && 'Os mesmos que vão para o WhatsApp de todos.'}
+          {mode !== 'ON' && (onPhone ? 'Os mesmos que chegam no seu celular.' : 'Eles aparecem só aqui. Abra o app de vez em quando.')}
+          {mode === 'ON' && missedMe && <span className="text-amber"> O último não chegou no seu WhatsApp{onPhone ? '.' : ', então confira o app de vez em quando.'}</span>}
         </p>
         {state.bulletins.length ? <Entries items={state.bulletins.slice(0, 8)} /> : <p className="text-sm text-muted">Nenhum aviso ainda.</p>}
       </Card>
@@ -76,10 +78,10 @@ export function RulesPanel() {
     ['Micro-missões', 'São ações bobas para confundir quem está de olho. Se não der para cumprir, você só deixa de ganhar o ponto.'],
     ['Marcado', 'Na Aceleração, quem passa muito tempo sem cumprir nada fica Marcado, e o caçador dele ganha uma dica.'],
     [
-      'Avisos no WhatsApp',
+      'Avisos gerais',
       state.whatsapp.mode === 'ON'
-        ? 'São iguais para todos e nunca dizem o que aconteceu com ninguém. Só no fim do jogo chega a imagem com os 3 últimos sobreviventes. Se alguma mensagem não chegar, ela está no app, em Avisos gerais.'
-        : 'Nesta partida, os avisos aparecem só no app. Abra de vez em quando para não perder nenhum prazo.',
+        ? 'Chegam no WhatsApp e no celular de quem ligar os avisos. São iguais para todos e nunca dizem o que aconteceu com ninguém. Só no fim do jogo chega, no WhatsApp, a imagem com os 3 últimos sobreviventes. Se alguma mensagem não chegar, ela está no app, em Avisos gerais.'
+        : 'Aparecem no app e chegam no celular de quem ligar os avisos, em Opções. São iguais para todos e nunca dizem o que aconteceu com ninguém.',
     ],
     ['Fantasmas', 'Não têm mais papel, não voltam ao círculo e não podem mais vencer. Continuam na brincadeira, assombrando os vivos. No ranking do fim entram só os últimos sobreviventes.'],
     ['Fim do jogo', `Termina ${endLabel(state.room.endsAt)}, ou antes, se sobrar só um.`],

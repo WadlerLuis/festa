@@ -263,6 +263,19 @@ whatsappMessageSchema.index({ status: 1, nextAttemptAt: 1 });
 whatsappMessageSchema.index({ roomId: 1, _id: -1 });
 whatsappMessageSchema.index({ wave: 1 });
 
+/* ------------------------------------------------ Notificações no celular */
+const pushDeviceSchema = new Schema({
+  endpoint: { type: String, required: true, unique: true },
+  playerId: { type: ObjectId, ref: 'Player', required: true, index: true },
+  roomId: { type: ObjectId, ref: 'Room', required: true, index: true },
+  keys: { p256dh: { type: String, required: true }, auth: { type: String, required: true } },
+  // Renovado sempre que o app abre. Aparelho parado há 30 dias sai sozinho.
+  seenAt: { type: Date, required: true, expires: 30 * 24 * 60 * 60 },
+});
+
+/** Chaves que o próprio servidor cria (hoje, só a das notificações). */
+const appSecretSchema = new Schema({ _id: String, publicKey: String, privateKey: String });
+
 export const Room = mongoose.model('Room', roomSchema);
 export const Player = mongoose.model('Player', playerSchema);
 export const EliminationAttempt = mongoose.model('EliminationAttempt', attemptSchema);
@@ -272,3 +285,5 @@ export const MicroMission = mongoose.model('MicroMission', microMissionSchema);
 export const GameEvent = mongoose.model('GameEvent', gameEventSchema);
 export const Vote = mongoose.model('Vote', voteSchema);
 export const WhatsappMessage = mongoose.model('WhatsappMessage', whatsappMessageSchema);
+export const PushDevice = mongoose.model('PushDevice', pushDeviceSchema);
+export const AppSecret = mongoose.model('AppSecret', appSecretSchema);

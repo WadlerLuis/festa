@@ -2,7 +2,7 @@
 const TOKEN_KEY = 'co.playerToken';
 const ROOM_KEY = 'co.roomCode';
 
-const store = {
+export const store = {
   get: (k) => {
     try {
       return localStorage.getItem(k);

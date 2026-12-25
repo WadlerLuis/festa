@@ -1,4 +1,4 @@
-/* Guarda só a casca do app. API e socket nunca passam pelo cache. */
+/* Guarda a casca do app e mostra os avisos do jogo. API e socket nunca passam pelo cache. */
 const CACHE = 'circulo-oculto-v1';
 
 self.addEventListener('install', (event) => {
@@ -11,6 +11,29 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
+  );
+});
+
+/* Aviso do jogo com o app fechado. O mais novo toma o lugar do anterior. */
+self.addEventListener('push', (event) => {
+  const { title, body, url } = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag: 'aviso',
+      renotify: true,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/badge-96.png',
+      vibrate: [200, 100, 200],
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then(([open]) => (open ? open.focus() : self.clients.openWindow(event.notification.data.url))),
   );
 });
 

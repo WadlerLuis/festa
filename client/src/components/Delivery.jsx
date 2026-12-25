@@ -48,7 +48,7 @@ const alertKey = (delivery) => (onlyBadNumbers(delivery) ? `NUMBER:${delivery.pr
 
 const missed = ({ problems, total }) => {
   if (problems.length === total) return 'O último aviso não saiu no WhatsApp';
-  return problems.length === 1 ? `O último aviso não chegou para ${problems[0].name}` : `O último aviso não chegou para ${problems.length} pessoas`;
+  return problems.length === 1 ? `O último aviso não chegou no WhatsApp de ${problems[0].name}` : `O último aviso não chegou no WhatsApp de ${problems.length} pessoas`;
 };
 
 /** Aparece sozinho para o anfitrião quando um envio falha. */
@@ -56,7 +56,9 @@ export function DeliveryAlert() {
   const { whatsapp } = useGameContext().state;
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISSED_KEY));
   const { mode, delivery } = whatsapp;
-  if (!delivery?.problems.length || mode === 'MOCK' || dismissed === alertKey(delivery)) return null;
+  // Quem recebe os avisos no celular não precisa de reforço, a não ser que nada tenha saído.
+  const covered = delivery?.problems.every((p) => p.push) && delivery.sent > 0;
+  if (!delivery?.problems.length || covered || mode === 'MOCK' || dismissed === alertKey(delivery)) return null;
   const dismiss = () => {
     sessionStorage.setItem(DISMISSED_KEY, alertKey(delivery));
     setDismissed(alertKey(delivery));
@@ -102,7 +104,8 @@ export function DeliveryCard() {
               {delivery.problems.map((p) => (
                 <li key={p.name} className="flex justify-between gap-3 py-2">
                   <span className="truncate">{p.name}</span>
-                  <span className="shrink-0 text-muted">{REASON[p.reason] ?? 'passou da hora'}</span>
+                  <span className="text-right text-muted">{REASON[p.reason] ?? 'passou da hora'}
+                    {p.push && ', avisos no celular ligados'}</span>
                 </li>
               ))}
             </ul>

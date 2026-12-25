@@ -4,6 +4,7 @@ import { Toasts } from './components/Toasts.jsx';
 import { Button } from './components/ui.jsx';
 import { GameContext } from './lib/format.js';
 import { useGame } from './lib/useGame.js';
+import { usePush } from './lib/usePush.js';
 import { Dashboard } from './screens/Dashboard.jsx';
 import { Discreet } from './screens/Discreet.jsx';
 import { HunterProof, VictimAlert, VictimVerdict } from './screens/Dispute.jsx';
@@ -33,6 +34,8 @@ const Splash = ({ children }) => (
 );
 
 const invitedTo = () => window.location.pathname.match(/^\/room\/([A-Za-z0-9]+)/)?.[1]?.toUpperCase() ?? null;
+// App instalado no iPhone: começa sem sessão, mas já sabe em qual sala entrar.
+const installedFor = () => new URLSearchParams(window.location.search).get('sala');
 
 export function App() {
   if (window.location.pathname === '/debug') {
@@ -48,7 +51,9 @@ export function App() {
 function Game() {
   const game = useGame();
   const { state, status, open, act } = game;
+  const push = usePush(game.token);
   const [invite, setInvite] = useState(invitedTo);
+  const [suggested] = useState(installedFor);
   const [flash, setFlash] = useState(null);
   const [discreet, setDiscreetState] = useState(() => sessionStorage.getItem(DISCREET_KEY) === '1');
 
@@ -72,8 +77,16 @@ function Game() {
   );
 
   const context = useMemo(
-    () => ({ ...game, run, flash: setFlash, setDiscreet }),
-    [game, run, setDiscreet],
+    () => ({
+      ...game,
+      run,
+      push,
+      flash: setFlash,
+      setDiscreet,
+      // Quem sai do aparelho não deixa os avisos chegando nele.
+      forget: () => push.release().finally(game.forget),
+    }),
+    [game, run, push, setDiscreet],
   );
 
   const code = state?.room.code;
@@ -81,6 +94,11 @@ function Game() {
   useEffect(() => {
     if (code && !otherRoom) window.history.replaceState(null, '', `/room/${code}`);
   }, [code, otherRoom]);
+
+  const roomForIcon = code ?? invite;
+  useEffect(() => {
+    document.querySelector('link[rel=manifest]').href = `/manifest.webmanifest${roomForIcon ? `?sala=${roomForIcon}` : ''}`;
+  }, [roomForIcon]);
 
   const inGame = state?.room.status === 'ACTIVE';
   const showDiscreet = discreet && inGame;
@@ -107,6 +125,7 @@ function Game() {
     content = (
       <Entry
         invite={invite}
+        suggested={suggested}
         farewell={game.farewell}
         currentRoom={otherRoom ? code : null}
         onStay={() => setInvite(null)}

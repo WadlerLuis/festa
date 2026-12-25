@@ -15,9 +15,9 @@ function Mark() {
   );
 }
 
-export function Entry({ invite, farewell, currentRoom, onStay, onEnter }) {
-  const [mode, setMode] = useState(invite ? 'join' : null);
-  const [code, setCode] = useState(invite ?? '');
+export function Entry({ invite, suggested, farewell, currentRoom, onStay, onEnter }) {
+  const [mode, setMode] = useState(invite || suggested ? 'join' : null);
+  const [code, setCode] = useState(invite ?? suggested ?? '');
   const [realName, setRealName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [error, setError] = useState(null);
