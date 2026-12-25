@@ -1,8 +1,8 @@
-import { Heart } from 'lucide-react';
+import { CircleCheck, CircleX, Heart } from 'lucide-react';
 import { useState } from 'react';
 import { ROLES, countdown, useGameContext, useNow } from '../lib/format.js';
 import { RoleIcon } from './Roles.jsx';
-import { Badge, Button, Card, Pips, Sheet, cx } from './ui.jsx';
+import { Badge, Button, Card, Sheet, cx } from './ui.jsx';
 
 const SEEN = 'role-seen';
 
@@ -38,6 +38,24 @@ function NextChange({ at }) {
   );
 }
 
+/** Verde: ainda dá para usar. Vermelho: já foi. A cor nunca vem sozinha, sempre com o texto. */
+function Power({ role, left, children }) {
+  const { power, text, how, charges } = role;
+  const Icon = left ? CircleCheck : CircleX;
+  const status = !left ? 'Já usado' : charges > 1 ? `Disponível: ${left} de ${charges}` : 'Disponível';
+  return (
+    <div className={cx('mt-4 rounded-xl p-4 ring-1', left ? 'bg-green/10 ring-green/50' : 'bg-red/10 ring-red/50')}>
+      <p className={cx('flex items-center gap-2 font-semibold', left ? 'text-green' : 'text-red')}>
+        <Icon className="size-5 shrink-0" aria-hidden /> {status}
+      </p>
+      <h3 className={cx('mt-2 font-semibold', !left && 'text-muted line-through')}>Seu poder: {power}</h3>
+      <p className="mt-1 text-sm text-muted">{text}</p>
+      <p className="mt-2 text-sm font-medium">{left ? how : 'Você já gastou este poder. Um novo só vem se os papéis mudarem.'}</p>
+      {children}
+    </div>
+  );
+}
+
 export function RoleCard() {
   const { state, run, flash } = useGameContext();
   const [choosing, setChoosing] = useState(false);
@@ -70,23 +88,18 @@ export function RoleCard() {
       </div>
 
       {room.settings.lives > 1 && <Lives total={room.settings.lives} left={me.livesLeft} />}
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <h3 className="font-semibold">Seu poder: {role.power}</h3>
-        <Pips total={role.charges} left={left} label="usos restantes" />
-      </div>
-      <p className="mt-1 text-sm text-muted">{role.text}</p>
-      <p className="mt-2 text-sm font-medium">{left ? role.how : 'Você já usou este poder.'}</p>
-
-      {me.role === 'DETECTIVE' && left > 0 && (
-        <Button variant="quiet" className="mt-4" onClick={radar}>
-          Usar Radar
-        </Button>
-      )}
-      {me.role === 'SABOTEUR' && left > 0 && (
-        <Button variant="quiet" className="mt-4" onClick={() => setChoosing(true)}>
-          Usar Alarme
-        </Button>
-      )}
+      <Power role={role} left={left}>
+        {me.role === 'DETECTIVE' && left > 0 && (
+          <Button variant="green" className="mt-4" onClick={radar}>
+            Usar Radar
+          </Button>
+        )}
+        {me.role === 'SABOTEUR' && left > 0 && (
+          <Button variant="green" className="mt-4" onClick={() => setChoosing(true)}>
+            Usar Alarme
+          </Button>
+        )}
+      </Power>
       {unseen && (
         <Button variant="amber" className="mt-3" onClick={markSeen}>
           Entendi

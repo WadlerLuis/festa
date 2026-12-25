@@ -6,6 +6,7 @@ export const cx = (...parts) => parts.filter(Boolean).join(' ');
 const BUTTONS = {
   primary: 'bg-cyan text-ink hover:brightness-110',
   amber: 'bg-amber text-ink hover:brightness-110',
+  green: 'bg-green text-ink hover:brightness-110',
   danger: 'bg-red text-ink hover:brightness-110',
   quiet: 'bg-raised text-text hover:bg-line',
   outline: 'border border-line text-text hover:bg-raised',
@@ -61,6 +62,7 @@ export function Card({ className, children, ...rest }) {
 
 const TONES = {
   cyan: 'bg-cyan/15 text-cyan',
+  green: 'bg-green/15 text-green',
   amber: 'bg-amber/15 text-amber',
   red: 'bg-red/15 text-red',
   muted: 'bg-raised text-muted',
@@ -237,15 +239,5 @@ export function HoldBar({ label, onComplete, tone = 'red' }) {
         </>
       )}
     </Hold>
-  );
-}
-
-export function Pips({ total, left, label }) {
-  return (
-    <span className="inline-flex items-center gap-1.5" role="img" aria-label={`${left} de ${total} ${label}`}>
-      {Array.from({ length: total }, (_, i) => (
-        <span key={i} className={cx('size-2.5 rounded-full', i < left ? 'bg-cyan' : 'border border-line')} />
-      ))}
-    </span>
   );
 }
