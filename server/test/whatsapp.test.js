@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { connectDb, disconnectDb } from '../src/db.js';
 import { Player, WhatsappMessage } from '../src/models/index.js';
+import { loadDelivery } from '../src/engine/delivery.js';
 import { WhatsappService } from '../src/services/whatsapp.js';
 import { MIN, fakeClock } from './helpers.js';
 
@@ -23,7 +24,8 @@ beforeAll(async () => {
     });
     req.on('end', () => {
       requests.push({ method: req.method, url: req.url, apikey: req.headers.apikey, body: JSON.parse(raw) });
-      res.writeHead(replies.shift() ?? 201, { 'Content-Type': 'application/json' }).end('{}');
+      const [status, body] = [replies.shift() ?? 201].flat();
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(body ?? '{}');
     });
   });
   await new Promise((r) => evolution.listen(0, r));
@@ -112,7 +114,118 @@ describe('Evolution API', () => {
     expect(await WhatsappMessage.countDocuments({ status: 'EXPIRED' })).toBe(3);
   });
 
-  it('exige as credenciais fora do mock', () => {
-    expect(() => service(fakeClock(), { apiKey: '' })).toThrow('EVOLUTION_API_KEY');
+});
+
+describe('quando o WhatsApp falha', () => {
+  const people = Array.from({ length: 3 }, (_, i) => ({ _id: new mongoose.Types.ObjectId(), realName: `P${i}`, whatsapp: `556599999100${i}` }));
+  let seq = 0;
+  /** Um aviso para a sala inteira, como o motor manda. */
+  const wave = async (s, clock, r) => {
+    seq += 1;
+    const messages = people.map((x) => ({ player: x, kind: 'NEWS', wave: `${r._id}:${seq}`, dedupeKey: `${r._id}:${seq}:${x._id}` }));
+    await s.enqueue(r, messages, clock());
+    await s.drain();
+    return messages;
+  };
+  const quiet = (clock, extra) => {
+    const calls = [];
+    const s = service(clock, { onDelivery: (roomId) => calls.push(roomId), ...extra });
+    s.kick = () => {};
+    return Object.assign(s, { calls });
+  };
+  const newRoom = () => ({ _id: new mongoose.Types.ObjectId(), code: 'ABC23' });
+  const NO_WHATSAPP = [400, '{"response":{"message":[{"exists":false,"number":"1"}]}}'];
+
+  it('sem as credenciais, o servidor sobe e o anfitrião fica sabendo', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock, { apiKey: '' });
+    const r = newRoom();
+    expect(s.mode).toBe('OFF');
+    await wave(s, clock, r);
+    expect(requests).toHaveLength(0);
+    const { total, sent, problems } = await loadDelivery(r._id);
+    expect([total, sent, problems.length]).toEqual([3, 0, 3]);
+    expect(problems[0].reason).toBe('CONFIG');
+    expect(s.calls).toContain(String(r._id));
+    expect(await s.sendTest(r, player)).toMatchObject({ ok: false, error: expect.stringContaining('EVOLUTION_API_KEY') });
   });
+
+  it('número sem WhatsApp não atrapalha os outros', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock);
+    const r = newRoom();
+    replies = [201, NO_WHATSAPP, 201];
+    await wave(s, clock, r);
+    const d = await loadDelivery(r._id);
+    expect(d).toMatchObject({ total: 3, sent: 2 });
+    expect(d.problems.map((p) => [p.name, p.reason])).toEqual([['P1', 'NUMBER']]);
+  }, 15_000);
+
+  it('com a Evolution fora do ar, uma tentativa vale por todas, e depois tudo sai', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock, { apiUrl: 'http://127.0.0.1:9' });
+    const r = newRoom();
+    await wave(s, clock, r);
+    let rows = await WhatsappMessage.find({ roomId: r._id }).lean();
+    expect(rows.map((m) => [m.status, m.tries, m.reason])).toEqual(Array(3).fill(['QUEUED', 1, 'DOWN']));
+    // Uma falha só ainda não preocupa ninguém.
+    expect((await loadDelivery(r._id)).problems).toHaveLength(0);
+    clock.advance(11_000);
+    await s.drain();
+    expect((await loadDelivery(r._id)).problems).toHaveLength(3);
+
+    s.apiUrl = apiUrl;
+    clock.advance(31_000);
+    await s.drain();
+    rows = await WhatsappMessage.find({ roomId: r._id }).lean();
+    expect(rows.map((m) => m.status)).toEqual(['SENT', 'SENT', 'SENT']);
+    expect(await loadDelivery(r._id)).toMatchObject({ sent: 3, problems: [] });
+  }, 15_000);
+
+  it('a imagem do pódio sobrevive a uma queda no fim do jogo', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock, { apiUrl: 'http://127.0.0.1:9' });
+    const r = newRoom();
+    const winner = await Player.create({ roomId: r._id, token: 'vence', realName: 'Lia', whatsapp: '5565999992000', placement: 1 });
+    await s.enqueue(r, [{ player: winner, kind: 'FINISHED', wave: `${r._id}:fim`, dedupeKey: `${r._id}:fim:1` }], clock());
+    for (const wait of [0, 11_000, 31_000]) {
+      clock.advance(wait);
+      await s.drain();
+    }
+    s.apiUrl = apiUrl;
+    clock.advance(91_000);
+    await s.drain();
+    expect(requests.map((q) => q.url.split('/')[2])).toEqual(['sendMedia']);
+    expect(await loadDelivery(r._id)).toMatchObject({ sent: 1, problems: [] });
+  }, 15_000);
+
+  it('depois de uma queda, chega só o aviso mais novo', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock, { apiUrl: 'http://127.0.0.1:9' });
+    const r = newRoom();
+    const old = await wave(s, clock, r);
+    // Repetir o mesmo aviso (como faz um tick depois de uma queda) não o cancela.
+    await s.enqueue(r, old, clock());
+    expect(await WhatsappMessage.countDocuments({ roomId: r._id, status: 'QUEUED' })).toBe(3);
+    clock.advance(60_000);
+    s.apiUrl = apiUrl;
+    await wave(s, clock, r);
+    expect(requests).toHaveLength(3);
+    expect(await WhatsappMessage.countDocuments({ roomId: r._id, wave: old[0].wave, status: 'EXPIRED' })).toBe(3);
+  }, 15_000);
+
+  it('o anfitrião pode tentar de novo, só para quem não recebeu', async () => {
+    const clock = fakeClock();
+    const s = quiet(clock);
+    const r = newRoom();
+    await s.retry(r._id); // sem nenhum aviso ainda, não faz nada
+    replies = [201, 401];
+    await wave(s, clock, r);
+    expect(requests).toHaveLength(2);
+    expect((await loadDelivery(r._id)).problems.map((p) => p.name)).toEqual(['P1', 'P2']);
+    await s.retry(r._id);
+    await s.drain();
+    expect(requests.slice(2).map((q) => q.body.number)).toEqual([people[1].whatsapp, people[2].whatsapp]);
+    expect(await loadDelivery(r._id)).toMatchObject({ sent: 3, problems: [] });
+  }, 15_000);
 });

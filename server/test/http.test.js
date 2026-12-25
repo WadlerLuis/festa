@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { Player, Room } from '../src/models/index.js';
 import { startServer } from '../src/server.js';
 
 const silent = { info() {}, warn() {}, error() {} };
@@ -163,6 +164,31 @@ describe('servidor', () => {
     expect(bad.headers.get('access-control-allow-origin')).toBeNull();
     const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
     expect(manifest.name).toBe('Festa <Teste>');
+  });
+
+  it('a imagem do pódio abre no app para todos, mas só no fim', async () => {
+    const { host, others } = await lobby(['Lia', 'Max', 'Noa']);
+    await call('POST', '/room/start', { token: host.token });
+    const get = (token) => fetch(`${base}/api/room/podium.png`, { headers: { Authorization: `Bearer ${token}` } });
+    expect((await get(host.token)).status).toBe(404);
+    const [a, b, c] = [host, ...others].map((x) => x.state.me.id);
+    await Room.updateOne({ hostPlayerId: a }, { $set: { status: 'FINISHED', winnerId: b } });
+    for (const [i, x] of [b, a, c].entries()) await Player.updateOne({ _id: x }, { $set: { placement: i + 1 } });
+    for (const x of [host, ...others]) {
+      const res = await get(x.token);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      expect(Buffer.from(await res.arrayBuffer()).subarray(1, 4).toString()).toBe('PNG');
+    }
+    expect((await get('invalido')).status).toBe(401);
+  });
+
+  it('só o anfitrião manda reenviar', async () => {
+    const { host, others } = await lobby(['Oto', 'Pia', 'Rui']);
+    await call('POST', '/room/start', { token: host.token });
+    expect((await call('POST', '/room/whatsapp-retry', { token: others[0].token })).status).toBe(403);
+    const { status, json } = await call('POST', '/room/whatsapp-retry', { token: host.token });
+    expect(status).toBe(200);
+    expect(json.state.whatsapp).toMatchObject({ mode: 'MOCK', delivery: { total: 3 } });
   });
 
   it('teste de WhatsApp responde com o resultado', async () => {

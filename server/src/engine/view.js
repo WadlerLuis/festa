@@ -12,7 +12,9 @@ import { createHash } from 'node:crypto';
 import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, Room, Vote } from '../models/index.js';
 import { ATTEMPT } from './attemptMachine.js';
 import { MIN, PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
+import { loadDelivery } from './delivery.js';
 import { buildDossier } from './dossier.js';
+import { BROADCAST } from './messages.js';
 import { pointsOf } from './points.js';
 import { awakeBetween, isSleeping, roundLength } from './time.js';
 
@@ -25,13 +27,14 @@ export async function loadSnapshot(roomId, now) {
   const room = await Room.findById(roomId).lean();
   if (!room) return null;
   const finished = room.status === ROOM_STATUS.FINISHED;
-  const [players, events, attempts, micros, votes, oaths] = await Promise.all([
+  const [players, events, attempts, micros, votes, oaths, delivery] = await Promise.all([
     Player.find({ roomId }).sort({ _id: 1 }).lean(),
     GameEvent.find({ roomId }).sort({ at: -1, _id: -1 }).limit(60).lean(),
     EliminationAttempt.find(finished ? { roomId } : { roomId, open: true }).sort({ _id: 1 }).lean(),
     MicroMission.find({ roomId, status: 'ACTIVE' }).lean(),
     room.tiebreakActive ? Vote.find({ roomId }).lean() : [],
     finished ? OathLog.find({ roomId }).sort({ timestamp: 1 }).lean() : [],
+    room.status === ROOM_STATUS.LOBBY ? null : loadDelivery(roomId),
   ]);
   return {
     now,
@@ -41,6 +44,7 @@ export async function loadSnapshot(roomId, now) {
     attempts,
     micros,
     votes,
+    delivery,
     dossier: finished ? buildDossier({ room, players, attempts, oaths }) : null,
   };
 }
@@ -85,8 +89,21 @@ function forecast(room, count, now) {
   return { rounds, clockMs: roundLength({ left: awake, losses: rounds, alive: people }), tight: awake / rounds < 30 * MIN };
 }
 
-export function projectFor(snapshot, playerId, { appName }) {
-  const { room, players, now } = snapshot;
+/** Só o anfitrião vê a entrega do último aviso: é quem pode reenviar ou avisar no grupo. */
+function deliveryFor({ wave, at, kind, body, total, sent, problems }) {
+  return {
+    id: opaque(wave),
+    at,
+    title: BROADCAST[kind].title,
+    body,
+    total,
+    sent,
+    problems: problems.map(({ name, reason }) => ({ name, reason })),
+  };
+}
+
+export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' }) {
+  const { room, players, now, delivery } = snapshot;
   const me = players.find((p) => id(p) === id(playerId));
   if (!me) return null;
 
@@ -145,6 +162,13 @@ export function projectFor(snapshot, playerId, { appName }) {
       hints: me.hints.map(({ id: hintId, kind, title, text, at }) => ({ id: hintId, kind, title, text, at })).reverse(),
     },
     notices: me.notices.map((n) => ({ id: opaque(n.id), kind: n.kind, title: n.title, text: n.text, at: n.at })),
+    // Os mesmos avisos que vão por WhatsApp, iguais para todos.
+    bulletins: (room.bulletins ?? []).map((b) => ({ id: `${b.kind}:${+b.at}`, title: BROADCAST[b.kind].title, text: `${BROADCAST[b.kind].text}.`, at: b.at })).reverse(),
+    whatsapp: {
+      mode: whatsappMode,
+      missedMe: Boolean(delivery?.problems.some((p) => id(p.playerId) === id(me))),
+      delivery: isHost && delivery ? deliveryFor(delivery) : null,
+    },
     log: snapshot.events.map((e) => ({ id: id(e), type: e.type, text: e.text, at: e.at })),
   };
 

@@ -69,6 +69,8 @@ const roomSchema = new Schema(
     // Próxima troca de papéis. Vazio quando não haverá mais nenhuma.
     nextRolesAt: Date,
     // Próximo aviso geral por WhatsApp (se houver um pedido) e o último enviado.
+    // Avisos gerais que já saíram. Ficam no app, para quem não recebeu a mensagem.
+    bulletins: { type: [{ _id: false, kind: String, at: Date }], default: [] },
     broadcastDueAt: Date,
     broadcastKind: String,
     lastBroadcastAt: Date,
@@ -243,17 +245,23 @@ const whatsappMessageSchema = new Schema(
     to: { type: String, required: true },
     kind: { type: String, required: true },
     body: { type: String, required: true },
+    // Igual para a sala inteira: junta as cópias de um mesmo aviso.
+    wave: String,
     status: { type: String, enum: ['QUEUED', 'SENT', 'MOCKED', 'FAILED', 'EXPIRED'], default: 'QUEUED' },
     tries: { type: Number, default: 0 },
     nextAttemptAt: { type: Date, required: true },
     expiresAt: { type: Date, required: true },
     lastError: String,
+    // Por que falhou: NUMBER, CONFIG, DOWN ou REFUSED (ver services/whatsapp.js).
+    reason: String,
     sentAt: Date,
     dedupeKey: { type: String, required: true, unique: true },
   },
   { timestamps: true },
 );
 whatsappMessageSchema.index({ status: 1, nextAttemptAt: 1 });
+whatsappMessageSchema.index({ roomId: 1, _id: -1 });
+whatsappMessageSchema.index({ wave: 1 });
 
 export const Room = mongoose.model('Room', roomSchema);
 export const Player = mongoose.model('Player', playerSchema);

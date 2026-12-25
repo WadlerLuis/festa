@@ -290,8 +290,11 @@ export class GameEngine {
     room.broadcastDueAt = earliest(room.broadcastDueAt, at);
   }
 
+  /** O mesmo aviso fica no app: quem não receber a mensagem encontra tudo lá. */
   #broadcastNow(ctx, kind, key = kind) {
     ctx.broadcast(kind, `broadcast:${key}`);
+    ctx.room.bulletins.push({ kind, at: ctx.now });
+    if (ctx.room.bulletins.length > RULES.MAX_BULLETINS) ctx.room.bulletins.shift();
     ctx.room.lastBroadcastAt = ctx.now;
     ctx.room.broadcastDueAt = undefined;
     ctx.room.broadcastKind = undefined;

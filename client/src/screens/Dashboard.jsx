@@ -1,5 +1,6 @@
 import { BookOpen, Check, Crosshair, Eye, EyeOff, Hourglass, Scale, ScrollText, Search, Settings, ShieldAlert, Shuffle } from 'lucide-react';
 import { useState } from 'react';
+import { DeliveryAlert } from '../components/Delivery.jsx';
 import { LogPanel, RulesPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
 import { RoleCard } from '../components/RoleCard.jsx';
@@ -186,6 +187,7 @@ function MissionTab() {
   const { state } = useGameContext();
   return (
     <div className="space-y-4">
+      <DeliveryAlert />
       {state.accused && (
         <Banner tone="amber" icon={Scale}>
           Sua contestação está em análise. O caçador precisa provar ou recuar.

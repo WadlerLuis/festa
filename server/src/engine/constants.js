@@ -112,6 +112,8 @@ export const RULES = Object.freeze({
   // Avisos por WhatsApp vão para todos de uma vez, então são agrupados: no
   // máximo um a cada 15 min, ou menos quando o prazo de resposta ou a rodada são curtos.
   BROADCAST_INTERVAL_MS: 15 * MIN,
+  // Quantos avisos gerais ficam guardados no app.
+  MAX_BULLETINS: 30,
 });
 
 export const SETTINGS_DEFAULTS = Object.freeze({

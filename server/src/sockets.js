@@ -6,7 +6,7 @@ import { findByToken } from './session.js';
  * Canal de mão única: o servidor empurra o estado projetado de cada jogador
  * sempre que a sala muda. Os comandos vão por HTTP.
  */
-export function createSockets(httpServer, { config, clock }) {
+export function createSockets(httpServer, { config, clock, whatsapp }) {
   const io = new Server(httpServer, {
     cors: { origin: config.corsOrigins, credentials: true },
     // Abaixo dos 100 s de ociosidade que o Cloudflare tolera.
@@ -27,7 +27,7 @@ export function createSockets(httpServer, { config, clock }) {
   });
 
   const send = (socket, snapshot) => {
-    const state = snapshot && projectFor(snapshot, socket.data.playerId, { appName: config.appName });
+    const state = snapshot && projectFor(snapshot, socket.data.playerId, { appName: config.appName, whatsappMode: whatsapp.mode });
     if (state) socket.emit('state', state);
     else {
       // O jogador foi removido no lobby.

@@ -23,8 +23,17 @@ function Entries({ items }) {
 export function LogPanel() {
   const { state } = useGameContext();
   const notices = [...state.notices].reverse().slice(0, 12);
+  const { mode, missedMe } = state.whatsapp;
   return (
     <div className="space-y-4">
+      <Card>
+        <h2 className="display text-2xl">Avisos gerais</h2>
+        <p className="mb-4 text-sm text-muted">
+          {mode === 'ON' ? 'Os mesmos que vão para o WhatsApp de todos.' : 'Eles aparecem só aqui. Abra o app de vez em quando.'}
+          {mode === 'ON' && missedMe && <span className="text-amber"> O último não chegou no seu WhatsApp, então confira o app de vez em quando.</span>}
+        </p>
+        {state.bulletins.length ? <Entries items={state.bulletins.slice(0, 8)} /> : <p className="text-sm text-muted">Nenhum aviso ainda.</p>}
+      </Card>
       <Card>
         <h2 className="display mb-4 text-2xl">Log da sala</h2>
         {state.log.length ? <Entries items={state.log} /> : <p className="text-sm text-muted">Nada aconteceu ainda.</p>}
@@ -66,7 +75,12 @@ export function RulesPanel() {
     ['Missão surpresa', 'De vez em quando o jogo troca a missão de alguém sem avisar antes. O Sabotador também consegue fazer isso, e não dá para saber quem foi.'],
     ['Micro-missões', 'São ações bobas para confundir quem está de olho. Se não der para cumprir, você só deixa de ganhar o ponto.'],
     ['Marcado', 'Na Aceleração, quem passa muito tempo sem cumprir nada fica Marcado, e o caçador dele ganha uma dica.'],
-    ['Avisos no WhatsApp', 'São iguais para todos e nunca dizem o que aconteceu com ninguém. Só no fim do jogo chega a imagem com os 3 últimos sobreviventes.'],
+    [
+      'Avisos no WhatsApp',
+      state.whatsapp.mode === 'ON'
+        ? 'São iguais para todos e nunca dizem o que aconteceu com ninguém. Só no fim do jogo chega a imagem com os 3 últimos sobreviventes. Se alguma mensagem não chegar, ela está no app, em Avisos gerais.'
+        : 'Nesta partida, os avisos aparecem só no app. Abra de vez em quando para não perder nenhum prazo.',
+    ],
     ['Fantasmas', 'Não têm mais papel, não voltam ao círculo e não podem mais vencer. Continuam na brincadeira, assombrando os vivos. No ranking do fim entram só os últimos sobreviventes.'],
     ['Fim do jogo', `Termina ${endLabel(state.room.endsAt)}, ou antes, se sobrar só um.`],
     ['Reta final', 'Se ainda houver mais de um vivo perto do fim, abre a votação de desempate. Fantasmas também votam.'],

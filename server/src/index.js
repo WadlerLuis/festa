@@ -19,7 +19,14 @@ const running = await startServer(config).catch((err) => {
   process.exit(1);
 });
 console.info(`[http] ${config.appName} na porta ${running.port} → ${config.appBaseUrl}`);
-console.info(`[whatsapp] ${config.whatsapp.mock ? 'modo MOCK (nada é enviado)' : 'Evolution API ativa'}`);
+const { mode, missing } = running.whatsapp;
+console.info(
+  `[whatsapp] ${{
+    ON: 'Evolution API ativa',
+    MOCK: 'modo MOCK: nada é enviado, os avisos ficam só no app',
+    OFF: `DESLIGADO: falta ${missing.join(', ')}. O jogo funciona, com os avisos só no app`,
+  }[mode]}`,
+);
 
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT']) {

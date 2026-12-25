@@ -92,7 +92,8 @@ export class RoomContext {
   broadcast(kind, key) {
     for (const player of this.players) {
       if (player.status === PLAYER_STATUS.ELIMINATED_WO && kind !== 'FINISHED') continue;
-      this.messages.push({ player, kind, dedupeKey: `${id(this.room)}:${key}:${id(player)}` });
+      const wave = `${id(this.room)}:${key}`;
+      this.messages.push({ player, kind, wave, dedupeKey: `${wave}:${id(player)}` });
     }
   }
 

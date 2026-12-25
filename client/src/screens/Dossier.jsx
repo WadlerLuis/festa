@@ -1,5 +1,7 @@
 import { Crosshair, Drama, HeartPulse } from 'lucide-react';
 import { useState } from 'react';
+import { DeliveryAlert } from '../components/Delivery.jsx';
+import { PodiumShare } from '../components/PodiumShare.jsx';
 import { Badge, Button, Card, Sheet, cx } from '../components/ui.jsx';
 import { ROLES, dayAndTime, pointsLabel, useGameContext } from '../lib/format.js';
 
@@ -98,7 +100,13 @@ export default function Dossier() {
         <p className="mt-2 text-lg">{d.winReason === 'TIEBREAK_VOTE' ? 'venceu na votação de desempate' : 'foi a última pessoa do círculo'}</p>
       </header>
 
-      {d.ranking.length > 1 && <Podium ranking={d.ranking} />}
+      {d.ranking.length > 1 && (
+        <div className="space-y-4">
+          <Podium ranking={d.ranking} />
+          <PodiumShare />
+        </div>
+      )}
+      <DeliveryAlert />
 
       {d.badges.length > 0 && (
         <ul className="space-y-2">

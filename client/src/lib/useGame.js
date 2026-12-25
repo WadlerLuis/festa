@@ -98,8 +98,9 @@ export function useGame() {
         return result;
       } catch (err) {
         if (err.status === 401) drop(err.message);
-        // Estado mudou por baixo (prazo venceu, por exemplo): mostra o atual.
-        else if (err.status === 409) refresh();
+        // O estado mudou por baixo (prazo venceu, por exemplo), ou a conexão caiu e
+        // não sabemos se o servidor recebeu: mostra o que vale de verdade.
+        else if (err.status === 409 || err.status === 0) refresh();
         throw err;
       }
     },

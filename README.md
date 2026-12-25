@@ -67,6 +67,7 @@ server/src
 │   ├── attemptMachine.js   tabela pura de transições de uma acusação
 │   ├── GameEngine.js       comandos dos jogadores e tick do scheduler
 │   ├── RoomContext.js      carrega e grava a sala em ordem segura
+│   ├── delivery.js         quem recebeu o último aviso por WhatsApp
 │   ├── view.js             o que cada jogador pode ver
 │   ├── time.js             fases, relógio das rodadas, prazos e soneca
 │   └── messages.js         textos do app, avisos de WhatsApp e log
@@ -83,6 +84,8 @@ client/src
 - **Nenhum timer em memória.** Todos os prazos são datas no MongoDB, verificadas a cada 5 segundos.
 - **Queda no meio de uma ação não corrompe a partida.** A transição é gravada primeiro com `settled: false`; os efeitos são idempotentes e o próximo tick termina o que faltou.
 - **WhatsApp sem pistas.** Os envios saem do número de alguém que também joga, então a mensagem é a mesma para a sala inteira, sem nome, papel, missão ou resultado, e leva só o link comum da sala. Avisos próximos são agrupados (cerca de um a cada 15 min, ou menos se a rodada for curta) e esperam o fim da soneca. A única exceção é o fim do jogo, quando todos recebem a imagem do pódio. Se a imagem falhar, vai só o texto.
+- **O jogo não depende do WhatsApp.** Todo aviso geral também fica no app, em Log da Sala, igual para todos, e a imagem do pódio pode ser aberta no Dossiê Final por qualquer pessoa da sala. Quando um envio falha, o anfitrião vê para quem não chegou e pode tentar de novo ou mandar a mesma mensagem no grupo. Sem os dados da Evolution API, o servidor sobe do mesmo jeito, com os avisos só no app.
+- **Conexão ruim.** Se o WebSocket cair, o app busca o estado por HTTP a cada 15 s e sempre que a tela volta a ficar visível.
 - **Soneca.** O prazo já é calculado pulando a janela, então não há nada para pausar ou retomar.
 
 ### Estados de uma acusação

@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Player, WhatsappMessage } from '../src/models/index.js';
-import { HOUR, MIN, createWorld, player, room, startGame, strike } from './helpers.js';
+import { HOUR, MIN, createWorld, player, room, startGame, strike, viewOf } from './helpers.js';
 
 let world;
 beforeAll(async () => {
@@ -50,11 +50,34 @@ describe('avisos por WhatsApp', () => {
     }
     expect(text).not.toMatch(/\/j\/|elimin|venceu|alvo|médico|detetive|sabotador|sobrevivente|juramento|contest|fantasma/i);
 
+    // O app guarda os mesmos avisos, iguais para todos, até para quem já saiu.
+    const kinds = (await waves(roomId)).map((w) => w[0].kind);
+    const { bulletins } = await room(roomId);
+    expect(bulletins.map((b) => b.kind)).toEqual(kinds.slice(-30));
+    const seen = await Promise.all(p.map(async (x) => (await viewOf(world, roomId, x)).bulletins));
+    for (const list of seen) expect(list).toEqual(seen[0]);
+    expect(seen[0][0].title).toBe('O jogo acabou!');
+
     // Fantasmas recebem como todo mundo. Só quem saiu por W.O. para de receber.
     for (const wave of await waves(roomId)) {
       const everyone = wave.length === 6;
       const allButQuitter = wave.length === 5 && !wave.some((m) => String(m.playerId) === String(p[3]));
       expect(everyone || allButQuitter).toBe(true);
+    }
+  });
+
+  it('só o anfitrião vê quem ficou sem a mensagem; a própria pessoa também fica sabendo', async () => {
+    const { roomId, hostId, p } = await startGame(world, 4);
+    const other = p.find((x) => String(x) !== String(hostId));
+    await WhatsappMessage.updateOne({ roomId, playerId: other }, { $set: { status: 'FAILED', reason: 'NUMBER' } });
+    const { realName } = await player(other);
+    const host = (await viewOf(world, roomId, hostId)).whatsapp;
+    expect(host.delivery).toMatchObject({ title: 'O jogo começou!', total: 4, problems: [{ name: realName, reason: 'NUMBER' }] });
+    expect(host.delivery.body).toContain('/room/');
+    for (const x of p) {
+      const { whatsapp } = await viewOf(world, roomId, x);
+      expect(whatsapp.missedMe).toBe(String(x) === String(other));
+      if (String(x) !== String(hostId)) expect(whatsapp.delivery).toBeNull();
     }
   });
 

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { ROOM_STATUS } from '../engine/constants.js';
 import { GameError } from '../engine/errors.js';
 import { loadSnapshot, projectFor } from '../engine/view.js';
 import { Player, Room } from '../models/index.js';
@@ -30,7 +31,7 @@ export function createApi({ engine, whatsapp, config, clock }) {
   const testLimit = limiter(60_000, 4, 'Espere um minuto para testar de novo.', (req) => String(req.player._id));
 
   const stateOf = async (player) =>
-    projectFor(await loadSnapshot(player.roomId, clock()), player._id, { appName: config.appName });
+    projectFor(await loadSnapshot(player.roomId, clock()), player._id, { appName: config.appName, whatsappMode: whatsapp.mode });
 
   const requireSession = async (req, res, next) => {
     const token = readToken(req);
@@ -97,6 +98,20 @@ export function createApi({ engine, whatsapp, config, clock }) {
   act.post('/room/test-whatsapp', testLimit, async (req, res) => {
     const [player, room] = await Promise.all([Player.findById(req.player._id), Room.findById(req.player.roomId)]);
     res.json({ result: await whatsapp.sendTest(room, player) });
+  });
+  act.post('/room/whatsapp-retry', testLimit, async (req, res) => {
+    const room = await Room.findById(req.player.roomId).select('hostPlayerId').lean();
+    if (!req.player._id.equals(room?.hostPlayerId)) throw new GameError('NOT_HOST', 'Só o anfitrião pode fazer isso.', 403);
+    await whatsapp.retry(room._id);
+    res.json({ result: null, state: await stateOf(req.player) });
+  });
+  // A mesma imagem que vai por WhatsApp no fim, para quem não recebeu.
+  act.get('/room/podium.png', async (req, res) => {
+    const over = await Room.exists({ _id: req.player.roomId, status: ROOM_STATUS.FINISHED });
+    if (!over) throw new GameError('NOT_FINISHED', 'O pódio só existe quando o jogo acaba.', 404);
+    const image = await whatsapp.podium(req.player.roomId);
+    if (!image) throw new GameError('NO_IMAGE', 'Não deu para gerar a imagem agora. Tente de novo.', 503);
+    res.type('png').send(image);
   });
   act.post('/room/leave', async (req, res) => {
     await engine.leave(req.player._id);

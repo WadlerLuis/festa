@@ -12,15 +12,20 @@ import { PHASE } from './constants.js';
  * pódio, que vai com FINISHED, quando não há mais segredo.
  */
 export const BROADCAST = Object.freeze({
-  STARTED: '🔥 *O jogo começou!*\nAbra o app em segredo:',
-  NEWS: '🎯 *Nova missão em breve!*\nAbra o app para não perder o prazo:',
-  ROUND: '🔄 *Começou uma nova rodada!*\nAbra o app em segredo para ver o que mudou:',
-  CLOCK: '⏰ *O relógio da rodada começou!*\nAbra o app e cumpra a sua missão antes que ele zere:',
-  ROLES: '🎭 *Os papéis mudaram!*\nAbra o app em segredo para ver o seu:',
-  FINAL_STRETCH: '⏳ *Reta final!*\nAbra o app antes que o tempo acabe:',
-  FINISHED: '🏁 *O jogo acabou!*\nO Dossiê Final, com tudo o que aconteceu, está aberto no app:',
-  TEST: '✅ *Teste de WhatsApp.*\nSe você recebeu esta mensagem, os avisos do jogo estão funcionando.',
+  STARTED: { icon: '🔥', title: 'O jogo começou!', text: 'Abra o app em segredo' },
+  NEWS: { icon: '🎯', title: 'Nova missão em breve!', text: 'Abra o app para não perder o prazo' },
+  ROUND: { icon: '🔄', title: 'Começou uma nova rodada!', text: 'Abra o app em segredo para ver o que mudou' },
+  CLOCK: { icon: '⏰', title: 'O relógio da rodada começou!', text: 'Abra o app e cumpra a sua missão antes que ele zere' },
+  ROLES: { icon: '🎭', title: 'Os papéis mudaram!', text: 'Abra o app em segredo para ver o seu' },
+  FINAL_STRETCH: { icon: '⏳', title: 'Reta final!', text: 'Abra o app antes que o tempo acabe' },
+  FINISHED: { icon: '🏁', title: 'O jogo acabou!', text: 'O Dossiê Final, com tudo o que aconteceu, está aberto no app' },
+  TEST: { icon: '✅', title: 'Teste de WhatsApp.', text: 'Os avisos do jogo vão chegar assim, com o link da sala' },
 });
+
+export const whatsappText = (kind, link) => {
+  const { icon, title, text } = BROADCAST[kind];
+  return `${icon} *${title}*\n${text}:\n${link}`;
+};
 
 /**
  * Usado pelas micro-missões, pelas missões que o jogo troca de surpresa e pelo

@@ -42,7 +42,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(method, path, body, headers = {}) {
+// No Wi-Fi ruim, um pedido pode ficar pendurado para sempre.
+const TIMEOUT_MS = 15_000;
+
+async function send(method, path, body, headers = {}) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
@@ -54,13 +57,17 @@ export async function request(method, path, body, headers = {}) {
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout?.(TIMEOUT_MS),
     });
   } catch {
     throw new ApiError(0, 'OFFLINE', 'Sem conexão. Confira a internet e tente de novo.');
   }
-  const json = await res.json().catch(() => null);
   if (!res.ok) {
+    const json = await res.json().catch(() => null);
     throw new ApiError(res.status, json?.error?.code ?? 'ERROR', json?.error?.message ?? 'Algo deu errado. Tente de novo.');
   }
-  return json;
+  return res;
 }
+
+export const request = async (...args) => (await send(...args)).json().catch(() => null);
+export const download = async (path) => (await send('GET', path)).blob();

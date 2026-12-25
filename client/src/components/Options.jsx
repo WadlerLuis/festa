@@ -1,6 +1,7 @@
 import { Link, LogOut, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import { copyText, useGameContext } from '../lib/format.js';
+import { DeliveryCard } from './Delivery.jsx';
 import { Button, Card, HoldBar, Sheet } from './ui.jsx';
 
 export function KickSheet({ target, onClose }) {
@@ -53,6 +54,7 @@ export function OptionsPanel() {
         </Button>
       </Card>
 
+      {state.me.isHost && <DeliveryCard />}
       {state.me.isHost && (
         <Card>
           <h2 className="display text-2xl">Anfitrião</h2>

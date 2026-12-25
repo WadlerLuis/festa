@@ -6,10 +6,14 @@
  * As mensagens passam por uma fila no MongoDB: o motor só enfileira, e este
  * serviço entrega em segundo plano, com novas tentativas. Um restart não perde
  * nem duplica avisos (cada um tem `dedupeKey` única).
+ *
+ * O jogo não depende dele: todo aviso também fica no app (`room.bulletins`), e o
+ * anfitrião é avisado quando algo não sai (engine/delivery.js).
  */
 import { nanoid } from 'nanoid';
 import { Player, WhatsappMessage } from '../models/index.js';
-import { BROADCAST } from '../engine/messages.js';
+import { lastWaveOf } from '../engine/delivery.js';
+import { whatsappText } from '../engine/messages.js';
 import { ignoreDuplicates } from '../engine/RoomContext.js';
 import { MIN, SEC } from '../engine/constants.js';
 import { pointsOf } from '../engine/points.js';
@@ -20,31 +24,55 @@ const BACKOFF_MS = [10 * SEC, 30 * SEC, 90 * SEC, 5 * MIN];
 const TTL_MS = 60 * MIN;
 // Intervalo entre envios reais, para o número não parecer um robô de spam.
 const PACING_MS = 1200;
+const TIMEOUT_MS = { sendText: 10 * SEC, sendMedia: 20 * SEC };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-class PermanentError extends Error {}
+/**
+ * Por que um envio falhou:
+ *  NUMBER   o número não tem WhatsApp; insistir não adianta
+ *  CONFIG   faltam dados, ou a chave ou a instância foram recusadas
+ *  DOWN     a Evolution API não respondeu; vale para todos, não só para este número
+ *  REFUSED  qualquer outra recusa, como o celular desconectado; pode voltar
+ */
+class SendError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+
+  get permanent() {
+    return this.reason === 'NUMBER' || this.reason === 'CONFIG';
+  }
+}
 
 export class WhatsappService {
   #draining = false;
   // Última imagem gerada: a sala inteira recebe a mesma.
-  #podium = { roomId: null, base64: null };
+  #podium = { roomId: null, image: null };
 
-  constructor({ appName = '', mock, apiUrl, apiKey, instance, apiVersion = '2', appBaseUrl, clock = () => new Date(), log = console }) {
-    Object.assign(this, { appName, mock, apiUrl, apiKey, instance, apiVersion, appBaseUrl, clock, log });
-    if (!mock && !(apiUrl && apiKey && instance)) {
-      throw new Error('WHATSAPP_MOCK=false exige EVOLUTION_API_URL, EVOLUTION_API_KEY e EVOLUTION_INSTANCE.');
-    }
+  constructor({ appName = '', mock, apiUrl, apiKey, instance, apiVersion = '2', appBaseUrl, clock = () => new Date(), log = console, onDelivery = () => {} }) {
+    Object.assign(this, { appName, mock, apiUrl, apiKey, instance, apiVersion, appBaseUrl, clock, log, onDelivery });
+    const needed = { EVOLUTION_API_URL: apiUrl, EVOLUTION_API_KEY: apiKey, EVOLUTION_INSTANCE: instance };
+    // Falta de configuração desliga só o WhatsApp. O jogo continua, com os avisos no app.
+    this.missing = mock ? [] : Object.keys(needed).filter((name) => !needed[name]);
   }
 
-  #document(room, { player, kind, dedupeKey }, now) {
+  /** ON: envia de verdade. MOCK: só simula. OFF: faltam dados da Evolution API. */
+  get mode() {
+    if (this.mock) return 'MOCK';
+    return this.missing.length ? 'OFF' : 'ON';
+  }
+
+  #document(room, { player, kind, wave, dedupeKey }, now) {
     return {
       roomId: room._id,
       playerId: player._id,
       toName: player.realName,
       to: player.whatsapp,
       kind,
-      body: `${BROADCAST[kind]}\n${this.appBaseUrl}/room/${room.code}`,
+      body: whatsappText(kind, `${this.appBaseUrl}/room/${room.code}`),
+      wave,
       nextAttemptAt: now,
       expiresAt: new Date(now.getTime() + TTL_MS),
       dedupeKey,
@@ -53,6 +81,12 @@ export class WhatsappService {
 
   /** Usado pelo motor. Grava na fila e acorda o entregador sem esperar por ele. */
   async enqueue(room, messages, now) {
+    // Quem ainda não recebeu o aviso anterior recebe só este: depois de uma queda,
+    // ninguém merece uma pilha de mensagens velhas, nem o número de quem envia.
+    await WhatsappMessage.updateMany(
+      { roomId: room._id, status: 'QUEUED', tries: { $gt: 0 }, wave: { $exists: true, $ne: messages[0].wave } },
+      { $set: { status: 'EXPIRED' } },
+    );
     await WhatsappMessage.insertMany(
       messages.map((m) => this.#document(room, m, now)),
       { ordered: false },
@@ -68,6 +102,7 @@ export class WhatsappService {
   async drain() {
     if (this.#draining) return;
     this.#draining = true;
+    const rooms = new Set();
     try {
       for (;;) {
         const message = await WhatsappMessage.findOne({
@@ -76,11 +111,30 @@ export class WhatsappService {
         }).sort({ _id: 1 });
         if (!message) return;
         await this.#deliver(message);
-        if (!this.mock) await sleep(PACING_MS);
+        if (message.wave) rooms.add(String(message.roomId));
+        // O anfitrião fica sabendo na hora, sem esperar o resto da fila.
+        if (message.wave && message.lastError) this.onDelivery(String(message.roomId));
+        if (this.mode === 'ON') await sleep(PACING_MS);
       }
     } finally {
       this.#draining = false;
+      for (const roomId of rooms) this.onDelivery(roomId);
     }
+  }
+
+  /** O anfitrião pediu: manda de novo o último aviso para quem não recebeu. */
+  async retry(roomId) {
+    const now = this.clock();
+    const wave = await lastWaveOf(roomId);
+    if (!wave) return;
+    await WhatsappMessage.updateMany(
+      { wave, status: { $in: ['QUEUED', 'FAILED', 'EXPIRED'] } },
+      {
+        $set: { status: 'QUEUED', tries: 0, nextAttemptAt: now, expiresAt: new Date(now.getTime() + TTL_MS) },
+        $unset: { lastError: 1, reason: 1 },
+      },
+    );
+    this.kick();
   }
 
   async #deliver(message) {
@@ -99,25 +153,32 @@ export class WhatsappService {
       }
       message.sentAt = now;
       message.lastError = undefined;
+      message.reason = undefined;
     } catch (err) {
-      message.tries += 1;
-      message.lastError = err.message;
-      if (err instanceof PermanentError || message.tries >= MAX_TRIES) message.status = 'FAILED';
-      else message.nextAttemptAt = new Date(now.getTime() + BACKOFF_MS[message.tries - 1]);
+      const triesBefore = message.tries;
+      const failure = { tries: triesBefore + 1, lastError: err.message, reason: err.reason ?? 'REFUSED' };
+      if (err.permanent || failure.tries >= MAX_TRIES) failure.status = 'FAILED';
+      else failure.nextAttemptAt = new Date(now.getTime() + BACKOFF_MS[triesBefore]);
+      message.set(failure);
       this.log.warn(`[whatsapp] falha ao enviar ${message.kind} (tentativa ${message.tries}): ${err.message}`);
+      // Sem resposta do servidor, tentar um por um só faria a fila inteira esperar.
+      if (message.wave && ['DOWN', 'CONFIG'].includes(err.reason)) {
+        await WhatsappMessage.updateMany({ wave: message.wave, _id: { $ne: message._id }, status: 'QUEUED', tries: triesBefore }, { $set: failure });
+      }
     }
     return message.save();
   }
 
-  async #podiumOf(roomId) {
-    if (this.#podium.roomId === String(roomId)) return this.#podium.base64;
+  /** PNG com os 3 últimos sobreviventes, ou null se não der para gerar. */
+  async podium(roomId) {
+    if (this.#podium.roomId === String(roomId)) return this.#podium.image;
     try {
       // Carregada só aqui: um problema na biblioteca de imagem não impede o jogo de rodar.
       const { renderPodium } = await import('./podium.js');
       const top = await Player.find({ roomId, placement: { $gte: 1, $lte: 3 } }).sort({ placement: 1 }).lean();
       const image = renderPodium({ appName: this.appName, podium: top.map((p) => ({ name: p.realName, points: pointsOf(p) })) });
-      this.#podium = { roomId: String(roomId), base64: image.toString('base64') };
-      return this.#podium.base64;
+      this.#podium = { roomId: String(roomId), image };
+      return image;
     } catch (err) {
       this.log.error('[whatsapp] não deu para gerar a imagem do pódio:', err.message);
       return null;
@@ -125,15 +186,16 @@ export class WhatsappService {
   }
 
   async #send({ to: number, body: text, kind, roomId, tries }) {
+    if (this.missing.length) throw new SendError('CONFIG', `Falta preencher ${this.missing.join(', ')} no servidor.`);
     const v1 = this.apiVersion === '1';
-    // Se a imagem não passar, o aviso vai só com o texto.
-    const media = kind === 'FINISHED' && tries < 2 ? await this.#podiumOf(roomId) : null;
-    if (media) {
-      const file = { mediatype: 'image', fileName: 'podio.png', caption: text, media };
+    // Se a imagem for recusada, ou na última tentativa, o aviso vai só com o texto.
+    const image = kind === 'FINISHED' && tries < MAX_TRIES - 1 ? await this.podium(roomId) : null;
+    if (image) {
+      const file = { mediatype: 'image', fileName: 'podio.png', caption: text, media: image.toString('base64') };
       try {
         return await this.#post('sendMedia', v1 ? { number, mediaMessage: file } : { number, mimetype: 'image/png', ...file });
       } catch (err) {
-        if (!(err instanceof PermanentError)) throw err;
+        if (err.reason !== 'REFUSED') throw err;
         this.log.warn(`[whatsapp] imagem recusada, enviando só o texto: ${err.message}`);
       }
     }
@@ -145,14 +207,17 @@ export class WhatsappService {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: this.apiKey },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(TIMEOUT_MS[action]),
+    }).catch((err) => {
+      throw new SendError('DOWN', `A Evolution API não respondeu: ${err.cause?.code ?? err.message}`);
     });
     if (res.ok) return;
-    const detail = (await res.text()).slice(0, 200);
-    if (res.status === 401 || res.status === 403) throw new PermanentError(`Evolution API recusou a chave (${res.status})`);
-    if (res.status === 404) throw new PermanentError('Instância não encontrada na Evolution API (404)');
-    if (res.status === 400) throw new PermanentError(`Evolution API recusou o envio: ${detail}`);
-    throw new Error(`Evolution API respondeu ${res.status}: ${detail}`);
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    if (res.status === 401 || res.status === 403) throw new SendError('CONFIG', `Evolution API recusou a chave (${res.status})`);
+    if (res.status === 404) throw new SendError('CONFIG', 'Instância não encontrada na Evolution API (404)');
+    if (res.status === 400 && /"exists"\s*:\s*false/.test(detail)) throw new SendError('NUMBER', 'Este número não tem WhatsApp.');
+    if ([502, 503, 504].includes(res.status)) throw new SendError('DOWN', `A Evolution API está fora do ar (${res.status})`);
+    throw new SendError('REFUSED', `Evolution API recusou o envio (${res.status}): ${detail}`);
   }
 
   /** Botão "testar WhatsApp" do lobby: entrega na hora e devolve o resultado. */

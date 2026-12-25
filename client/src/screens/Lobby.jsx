@@ -2,6 +2,7 @@ import { Check, Copy, LogOut, MessageCircle, UserMinus } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { Circle } from '../components/Circle.jsx';
+import { AppOnlyNotice } from '../components/Delivery.jsx';
 import { KickSheet } from '../components/Options.jsx';
 import { RoleList } from '../components/Roles.jsx';
 import { Badge, Button, Card, Select, Sheet, Toggle } from '../components/ui.jsx';
@@ -244,6 +245,7 @@ export function Lobby() {
         </ul>
       </Card>
 
+      <AppOnlyNotice />
       {me.isHost ? <Settings /> : <SettingsSummary />}
       <Card>
         <h2 className="display text-2xl">Papéis e poderes</h2>

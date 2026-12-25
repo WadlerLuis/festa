@@ -8,11 +8,18 @@ import { WhatsappService } from './services/whatsapp.js';
 import { createSockets } from './sockets.js';
 
 export async function startServer(config, { clock = () => new Date(), log = console } = {}) {
-  const whatsapp = new WhatsappService({ ...config.whatsapp, appName: config.appName, appBaseUrl: config.appBaseUrl, clock, log });
+  let broadcast = () => {};
+  const whatsapp = new WhatsappService({
+    ...config.whatsapp,
+    appName: config.appName,
+    appBaseUrl: config.appBaseUrl,
+    clock,
+    log,
+    onDelivery: (roomId) => broadcast(roomId),
+  });
   await connectDb(config.mongoUri, config.mongoDbName);
   await seedMissions();
 
-  let broadcast = () => {};
   const engine = new GameEngine({
     messenger: whatsapp,
     clock,
@@ -23,7 +30,7 @@ export async function startServer(config, { clock = () => new Date(), log = cons
 
   const app = createApp({ engine, whatsapp, config, clock });
   const server = http.createServer(app);
-  const sockets = createSockets(server, { config, clock });
+  const sockets = createSockets(server, { config, clock, whatsapp });
   broadcast = sockets.broadcast;
 
   await new Promise((resolve, reject) => {
@@ -34,6 +41,7 @@ export async function startServer(config, { clock = () => new Date(), log = cons
 
   return {
     engine,
+    whatsapp,
     port: server.address().port,
     async stop() {
       await scheduler.stop();

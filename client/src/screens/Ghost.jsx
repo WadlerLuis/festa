@@ -1,4 +1,5 @@
 import { Drama } from 'lucide-react';
+import { DeliveryAlert } from '../components/Delivery.jsx';
 import { LogPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
 import { Tiebreak } from '../components/Tiebreak.jsx';
@@ -17,6 +18,7 @@ export function Ghost() {
         <p className="sticky top-20 z-10 rounded-xl bg-text px-4 py-3 text-center font-bold text-ink">
           {quit ? 'VOCÊ SAIU DO JOGO. NÃO CONTE SEU ALVO PARA NINGUÉM' : 'VOCÊ FOI ELIMINADO — NÃO CONTE PARA NINGUÉM'}
         </p>
+        <DeliveryAlert />
         <Tiebreak />
         {!quit && (
           <Card>
