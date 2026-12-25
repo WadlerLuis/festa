@@ -1,16 +1,43 @@
-import { ArrowRight, EyeOff, Fingerprint } from 'lucide-react';
+import { AlarmClock, ArrowRight, DoorOpen, EyeOff, Fingerprint, Hourglass, ShieldCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { RoleIcon, RoleList } from '../components/Roles.jsx';
 import { Button, Hold, cx } from '../components/ui.jsx';
-import { ROLES, useGameContext } from '../lib/format.js';
+import { ROLES, exitLabel, livesLabel, useGameContext } from '../lib/format.js';
 
 const SLIDES = [
   { title: 'Todos formam um círculo', text: 'Você caça uma pessoa, e outra pessoa caça você. Ninguém sabe quem é quem.', art: 'circle' },
-  { title: 'Cumpra a missão sem ser notado', text: 'Sua missão é fazer o alvo agir sem desconfiar. Conseguiu? Avise no app. A vítima só fica sabendo minutos depois.', art: 'mission' },
+  { title: 'Cumpra a missão sem ser notado', text: 'Sua missão é fazer o alvo agir sem desconfiar. Conseguiu? Marque no app. A pessoa só é avisada minutos depois.', art: 'mission' },
+  { title: 'O jogo é em rodadas', text: (lives) => `A cada rodada, só 1 pessoa ${exitLabel(lives)}, no máximo. Depois, todos recebem um alvo e uma missão novos.`, art: 'round' },
+  { title: 'Pontos te seguram no jogo', text: 'Eles também compram uma dica do que evitar, como “Cuidado com a tecnologia”. Mas quem gasta fica mais perto da saída.', art: 'points' },
   { title: 'Você tem um papel secreto', text: 'Cada papel tem um poder. De tempos em tempos, os papéis mudam.', art: 'roles' },
-  { title: 'Pego? Aceite ou conteste', text: 'Você vê só a causa da morte. Se for mentira, conteste: o caçador precisa provar. E cada um tem 1 Juramento no jogo inteiro.', art: 'dispute' },
-  { title: 'O último do círculo vence', text: 'Quem elimina o alvo herda o alvo dele. No fim, o Dossiê revela tudo o que aconteceu.', art: 'last' },
+  { title: 'Pego? Aceite ou conteste', text: 'Você vê como te pegaram, nunca quem foi. Se for mentira, conteste: o caçador precisa provar. E cada um tem 1 Juramento no jogo inteiro.', art: 'dispute' },
+  { title: 'O último do círculo vence', text: (lives) => `Você começa com ${livesLabel(lives)}. Quem sai vira fantasma e assombra os vivos. No fim, o Dossiê revela tudo.`, art: 'last' },
 ];
+
+const STEPS = [
+  [Hourglass, 'Começa sem relógio', 'Cumpra a sua missão com calma.'],
+  [AlarmClock, 'Alguém cumpriu? O relógio corre', 'Quem ainda não cumpriu tem até ele zerar.'],
+  [ShieldCheck, 'Cumpriu? Está protegido', 'Não sai nesta rodada, nem se for pego.'],
+  [DoorOpen, 'Zerou? Sai quem tem menos pontos', 'Só entre quem não cumpriu a missão.'],
+];
+
+function Steps() {
+  return (
+    <ol className="space-y-4">
+      {STEPS.map(([Icon, title, text]) => (
+        <li key={title} className="flex items-center gap-4">
+          <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-panel text-cyan">
+            <Icon className="size-6" strokeWidth={1.75} aria-hidden />
+          </span>
+          <div>
+            <p className="font-semibold">{title}</p>
+            <p className="text-sm text-muted">{text}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 const DOTS = Array.from({ length: 8 }, (_, i) => {
   const a = (i / 8) * 2 * Math.PI - Math.PI / 2;
@@ -33,6 +60,26 @@ function Art({ scene }) {
       {scene === 'dispute' && <circle cx={DOTS[1][0]} cy={DOTS[1][1]} r="10" fill="none" stroke="var(--color-red)" strokeWidth="1.2" />}
       {DOTS.map(([x, y], i) => color(i) && <circle key={i} cx={x} cy={y} r={scene === 'last' ? 8 : 5.5} fill={color(i)} />)}
     </svg>
+  );
+}
+
+const PRICES = [
+  ['Cumprir a sua missão', '+2'],
+  ['Cumprir uma micro-missão', '+1'],
+  ['Ser pego antes de cumprir a sua', '−1'],
+  ['Comprar dica ou troca de missão', '−2'],
+];
+
+function Prices() {
+  return (
+    <dl className="divide-y divide-line rounded-2xl bg-panel px-5">
+      {PRICES.map(([label, value]) => (
+        <div key={label} className="flex items-center justify-between gap-4 py-3">
+          <dt className="font-medium">{label}</dt>
+          <dd className={cx('display tnum text-3xl', value.startsWith('+') ? 'text-cyan' : 'text-amber')}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -94,6 +141,7 @@ function Reveal() {
 }
 
 export function Onboarding() {
+  const { lives } = useGameContext().state.room.settings;
   const [slide, setSlide] = useState(0);
   const touch = useRef(null);
   const last = SLIDES.length;
@@ -122,17 +170,20 @@ export function Onboarding() {
         Pular
       </button>
       <div key={slide} className="rise flex flex-1 flex-col justify-center gap-8" aria-live="polite">
-        {art === 'roles' ? <RoleList /> : <Art scene={art} />}
+        {art === 'roles' && <RoleList />}
+        {art === 'points' && <Prices />}
+        {art === 'round' && <Steps />}
+        {SCENES[art] && <Art scene={art} />}
         <div>
           <h1 className="display text-5xl">{title}</h1>
-          <p className="mt-4 text-lg text-muted">{text}</p>
+          <p className="mt-4 text-lg text-muted">{typeof text === 'function' ? text(lives) : text}</p>
         </div>
       </div>
-      <div className="mt-8 flex items-center gap-5">
-        <div className="flex gap-1" role="group" aria-label="Páginas">
+      <div className="mt-8 flex items-center gap-4">
+        <div className="flex" role="group" aria-label="Páginas">
           {SLIDES.map((s, i) => (
-            <button key={s.title} type="button" onClick={() => go(i)} aria-label={`Página ${i + 1}`} aria-current={i === slide} className="grid size-7 place-items-center">
-              <span className={cx('h-2 rounded-full transition-all', i === slide ? 'w-5 bg-cyan' : 'w-2 bg-line')} />
+            <button key={s.title} type="button" onClick={() => go(i)} aria-label={`Página ${i + 1}`} aria-current={i === slide} className="grid h-8 w-4 place-items-center">
+              <span className={cx('h-2 rounded-full transition-all', i === slide ? 'w-4 bg-cyan' : 'w-2 bg-line')} />
             </button>
           ))}
         </div>

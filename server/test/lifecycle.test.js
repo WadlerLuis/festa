@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ATTEMPT, EVENT, nextState } from '../src/engine/attemptMachine.js';
-import { EliminationAttempt, GameEvent, MicroMission, Player, Vote, WhatsappMessage } from '../src/models/index.js';
-import { HOUR, MIN, attemptBy, circleOfAlive, createWorld, noticesTo, player, room, sameId, startGame, strike, viewOf } from './helpers.js';
+import { EliminationAttempt, GameEvent, MicroMission, Player, Room, Vote, WhatsappMessage } from '../src/models/index.js';
+import { HOUR, MIN, attemptBy, circleOfAlive, circleOrder, createWorld, endRound, knockOut, noticesTo, player, room, sameId, startGame, strike, viewOf } from './helpers.js';
 
 let world;
 beforeAll(async () => {
@@ -35,7 +35,8 @@ describe('lobby', () => {
   it('valida as configurações e passa o posto quando o anfitrião sai', async () => {
     const { player: host, room: r } = await world.engine.createRoom({ realName: 'Eva', whatsapp: '65988880011' });
     const { player: guest } = await world.engine.joinRoom(r.code, { realName: 'Fabi', whatsapp: '65988880012' });
-    for (const bad of [{ sleepStartHour: 24 }, { eliminationDelayMinSec: 700 }, { responseTimeoutMin: 1.5 }]) {
+    expect((await room(r._id)).settings.lives).toBe(1);
+    for (const bad of [{ lives: 0 }, { lives: 4 }, { sleepStartHour: 24 }, { eliminationDelayMinSec: 700 }, { responseTimeoutMin: 1.5 }]) {
       await expect(world.engine.updateSettings(host._id, bad)).rejects.toMatchObject({ code: 'INVALID_SETTINGS' });
     }
     await expect(world.engine.updateSettings(guest._id, { responseTimeoutMin: 5 })).rejects.toMatchObject({ code: 'NOT_HOST' });
@@ -81,61 +82,59 @@ describe('fases e marcação', () => {
     await jumpTo(roomId, 0.86);
     expect((await room(roomId)).phase).toBe('SUDDEN_DEATH');
     await world.engine.claimKill(p[0]);
+    // O tempo até o aviso é o mesmo em todas as fases.
     const delay = (await attemptBy(p[0])).triggerAt - world.clock();
-    expect(delay).toBeGreaterThanOrEqual(30_000);
-    expect(delay).toBeLessThanOrEqual(60_000);
+    expect(delay).toBeGreaterThanOrEqual(3 * MIN);
+    expect(delay).toBeLessThanOrEqual(5 * MIN);
   });
 });
 
 describe('desempate', () => {
-  it('abre a 30 min do fim, acelera o que estava aberto e termina com 1 vencedor', async () => {
+  it('abre a 30 min do fim, encurta as respostas e termina com 1 vencedor', async () => {
     const { roomId, p } = await startGame(world, 5);
-    await strike(world, roomId, p[0]);
-    await world.engine.respond(p[1], 'ACCEPT');
-    await expect(world.engine.vote(p[1], p[0])).rejects.toMatchObject({ code: 'VOTING_CLOSED' });
+    const ghost = await knockOut(world, roomId, p[0]);
+    await expect(world.engine.vote(ghost, p[0])).rejects.toMatchObject({ code: 'VOTING_CLOSED' });
+    const [w, x, y, z] = (await circleOrder(roomId)).map((q) => q._id);
 
     const r = await room(roomId);
-    world.clock.set(r.endsAt.getTime() - 31 * MIN);
+    world.clock.set(r.endsAt.getTime() - 40 * MIN);
     await world.engine.tick(roomId);
-    expect((await room(roomId)).tiebreakActive).toBe(false);
-    await world.engine.claimKill(p[2]);
-    world.clock.set(r.endsAt.getTime() - 30 * MIN);
-    await world.engine.tick(roomId);
+    await strike(world, roomId, w); // x tem até 5 min para responder, porque a rodada é curta
     expect((await room(roomId)).tiebreakActive).toBe(true);
-    const running = await attemptBy(p[2]);
-    expect((running.deadlineAt ?? running.triggerAt) - world.clock()).toBeLessThanOrEqual(3 * MIN);
+    const running = await attemptBy(w);
+    expect(running.deadlineAt - world.clock()).toBeLessThanOrEqual(3 * MIN);
 
-    await expect(world.engine.vote(p[3], p[3])).rejects.toMatchObject({ code: 'INVALID_TARGET' });
-    await expect(world.engine.vote(p[3], p[1])).rejects.toMatchObject({ code: 'INVALID_TARGET' });
-    await world.engine.vote(p[1], p[4]);
-    await world.engine.vote(p[1], p[2]); // voto pode mudar
-    await world.engine.vote(p[0], p[4]);
-    await world.engine.vote(p[2], p[4]);
+    await expect(world.engine.vote(y, y)).rejects.toMatchObject({ code: 'INVALID_TARGET' });
+    await expect(world.engine.vote(y, ghost)).rejects.toMatchObject({ code: 'INVALID_TARGET' });
+    await world.engine.vote(ghost, z);
+    await world.engine.vote(ghost, y); // voto pode mudar
+    await world.engine.vote(w, z);
+    await world.engine.vote(y, z);
     expect(await Vote.countDocuments({ roomId })).toBe(3);
-    const ghostView = await viewOf(world, roomId, p[1]);
-    expect(ghostView.tiebreak.myVote).toBe(String(p[2]));
+    expect((await viewOf(world, roomId, ghost)).tiebreak.myVote).toBe(String(y));
 
+    // O servidor ficou fora do ar até a hora da apuração.
+    await EliminationAttempt.updateMany({ roomId, open: true }, { $set: { deadlineAt: r.endsAt } });
     world.clock.set(r.votingEndsAt);
     await world.engine.tick(roomId);
     const done = await room(roomId);
     expect(done.status).toBe('FINISHED');
     expect(done.finishedAt < done.endsAt).toBe(true);
     expect(done.winReason).toBe('TIEBREAK_VOTE');
-    expect(sameId(done.winnerId, p[4])).toBe(true);
+    expect(sameId(done.winnerId, z)).toBe(true);
     const all = await Player.find({ roomId }).lean();
-    expect(all.filter((x) => x.status === 'ALIVE')).toHaveLength(1);
-    // p[1] e p[3] (que não respondeu no prazo) caíram antes do fim: fora do ranking.
-    expect(all.filter((x) => x.placement).map((x) => x.placement).sort()).toEqual([1, 2, 3]);
-    const { dossier } = await viewOf(world, roomId, p[1]);
-    expect(dossier.ranking.map((x) => x.placement)).toEqual([1, 2, 3]);
+    expect(all.filter((q) => q.status === 'ALIVE')).toHaveLength(1);
+    // Os 4 que chegaram vivos entram no ranking; quem caiu antes, não.
+    expect(all.filter((q) => q.placement).map((q) => q.placement).sort()).toEqual([1, 2, 3, 4]);
+    const { dossier } = await viewOf(world, roomId, x);
+    expect(dossier.ranking.map((q) => q.id).slice(0, 2)).toEqual([String(z), String(y)]);
     expect(dossier.ranking[0].name).toBe(dossier.winnerName);
-    expect(dossier.ghosts.map((g) => g.id)).toEqual([String(p[3]), String(p[1])]);
+    expect(dossier.ghosts.map((g) => g.id)).toEqual([String(ghost)]);
   });
 
-  it('sem votos, vence quem eliminou mais', async () => {
+  it('sem votos, vence quem tem mais pontos', async () => {
     const { roomId, p } = await startGame(world, 4);
-    await strike(world, roomId, p[2]);
-    await world.engine.respond(p[3], 'ACCEPT');
+    await Player.updateOne({ _id: p[2] }, { $set: { microDone: 3 } });
     await jumpTo(roomId, 1);
     const done = await room(roomId);
     expect(done.status).toBe('FINISHED');
@@ -154,7 +153,7 @@ describe('restart do container', () => {
     await world.restart();
     world.clock.advance(31 * MIN);
     await world.engine.tickAll();
-    expect((await player(p[1])).status).toBe('GHOST');
+    expect((await player(p[1])).caught).toBe(1);
     expect((await circleOfAlive(roomId)).closed).toBe(true);
   });
 
@@ -177,12 +176,11 @@ describe('restart do container', () => {
       await EliminationAttempt.updateOne({ _id: attempt._id }, { $set: { settled: false } });
     }
     await world.engine.tick(roomId);
-    const a = await player(p[0]);
-    expect((await player(p[1])).status).toBe('GHOST');
-    expect(sameId(a.targetId, p[2])).toBe(true);
-    expect(a.kills).toBe(1);
-    expect(await noticesTo(p[0], 'NEW_TARGET')).toHaveLength(1);
-    expect(await GameEvent.countDocuments({ roomId, type: 'KILLED' })).toBe(1);
+    expect(await player(p[1])).toMatchObject({ status: 'ALIVE', caught: 1 });
+    expect(await noticesTo(p[1], 'CAUGHT')).toHaveLength(1);
+    expect(await player(p[0])).toMatchObject({ kills: 1, safeRound: 1 });
+    expect(await noticesTo(p[0], 'MISSION_DONE')).toHaveLength(1);
+    expect(await GameEvent.countDocuments({ roomId, type: 'DONE' })).toBe(1);
     expect((await attemptBy(p[0])).settled).toBe(true);
   });
 });
@@ -190,8 +188,9 @@ describe('restart do container', () => {
 describe('troca de papéis', () => {
   it('sorteia de novo os vivos, com poder cheio, e deixa os fantasmas de fora', async () => {
     const { roomId, p } = await startGame(world, 9, { settings: { whatsappNewMissions: false } });
-    await strike(world, roomId, p[0]);
-    await world.engine.respond(p[1], 'ACCEPT');
+    await Player.updateOne({ _id: p[1] }, { $set: { status: 'GHOST', eliminationReason: 'ROUND' }, $unset: { mission: 1 } });
+    await world.engine.tick(roomId); // refecha o círculo
+    await Room.updateOne({ _id: roomId }, { $unset: { nextSurpriseAt: 1 } });
     await world.engine.useRadar(p[2]);
     await Player.updateOne({ _id: p[3] }, { $set: { swapCharges: 1 } });
     const before = await Player.find({ roomId }).lean();
@@ -229,7 +228,7 @@ describe('troca de papéis', () => {
     expect(await GameEvent.countDocuments({ roomId, type: 'ROLES' })).toBe(1);
     const r = await room(roomId);
     expect(r.nextRolesAt - nextRolesAt).toBe(4 * HOUR);
-    // Outro aviso saiu 1 s antes da troca, então este espera os 15 min do intervalo.
+    // Espera o intervalo mínimo entre avisos.
     // O fantasma também recebe, senão o silêncio dele contaria quem morreu.
     world.clock.advance(15 * MIN);
     await world.engine.tick(roomId);
@@ -324,25 +323,72 @@ describe('habilidades e micro-missões', () => {
   it('radar dá uma pista verdadeira, uma vez só', async () => {
     const { p, names } = await startGame(world, 4);
     const { text } = await world.engine.useRadar(p[1]);
-    expect(text.includes(`"${names[0][0]}"`) || text.includes('ainda não eliminou ninguém')).toBe(true);
+    expect(text.includes(`"${names[0][0]}"`) || text.includes('ainda não cumpriu nenhuma')).toBe(true);
     await expect(world.engine.useRadar(p[1])).rejects.toMatchObject({ code: 'NO_CHARGES' });
   });
 
-  it('o falso alarme é idêntico a uma micro-missão real', async () => {
-    const { roomId, p } = await startGame(world, 4, { roles: { 0: ['SABOTEUR', 2] } });
-    await world.engine.falseAlarm(p[0], p[2]);
-    const alarmView = (await viewOf(world, roomId, p[2])).notices.at(-1);
-    world.clock.advance(9 * MIN);
+  it('o Alarme troca a missão de verdade, igual a uma surpresa do jogo e sem WhatsApp', async () => {
+    const { roomId, p, names } = await startGame(world, 5, { roles: { 0: ['SABOTEUR', 2] }, settings: { whatsappNewMissions: false } });
     await world.engine.tick(roomId);
-    const microView = (await viewOf(world, roomId, p[3])).notices.at(-1);
+    const sent = await WhatsappMessage.countDocuments({ roomId });
+    const before = await player(p[2]);
+    await world.engine.alarm(p[0], p[2]);
+    const alarmed = await player(p[2]);
+    expect(alarmed.mission.key).not.toBe(before.mission.key);
+    expect(sameId(alarmed.targetId, before.targetId)).toBe(true);
+
+    // Agora o próprio jogo troca a missão de alguém.
+    const missions = async () => new Map((await Player.find({ roomId }).lean()).map((x) => [String(x._id), x.mission.key]));
+    const old = await missions();
+    await Room.updateOne({ _id: roomId }, { $set: { nextSurpriseAt: world.clock() } });
+    await world.engine.tick(roomId);
+    const changed = [...(await missions())].filter(([k, v]) => old.get(k) !== v);
+    expect(changed).toHaveLength(1);
+
     const shape = ({ kind, title, text, id }) => ({ kind, title, text, idLength: id.length });
-    expect(shape(alarmView)).toEqual(shape(microView));
-    await world.engine.falseAlarm(p[0], p[2]);
-    await expect(world.engine.falseAlarm(p[0], p[2])).rejects.toMatchObject({ code: 'NO_CHARGES' });
-    await expect(world.engine.falseAlarm(p[1], p[2])).rejects.toMatchObject({ code: 'WRONG_ROLE' });
+    const last = async (x) => shape((await viewOf(world, roomId, x)).notices.at(-1));
+    expect(await last(p[2])).toEqual(await last(changed[0][0]));
+    expect(JSON.stringify((await viewOf(world, roomId, p[2])).notices)).not.toContain(names[0]);
+    // Nem a surpresa nem o Alarme passam pelo WhatsApp de quem organiza.
+    world.clock.advance(20 * MIN);
+    await Room.updateOne({ _id: roomId }, { $unset: { nextSurpriseAt: 1 } });
+    await world.engine.tick(roomId);
+    expect(await WhatsappMessage.countDocuments({ roomId })).toBe(sent);
+    expect((await room(roomId)).broadcastDueAt).toBeUndefined();
+
+    await world.engine.alarm(p[0], p[2]);
+    await expect(world.engine.alarm(p[0], p[2])).rejects.toMatchObject({ code: 'NO_CHARGES' });
+    await expect(world.engine.alarm(p[1], p[2])).rejects.toMatchObject({ code: 'WRONG_ROLE' });
   });
 
-  it('duas micro-missões valem uma carga de troca', async () => {
+  it('o Alarme não mexe em quem já marcou a missão, e gasta a carga sem avisar', async () => {
+    const { p } = await startGame(world, 4, { roles: { 0: ['SABOTEUR', 2] } });
+    await world.engine.claimKill(p[2]);
+    const before = await player(p[2]);
+    await world.engine.alarm(p[0], p[2]);
+    const after = await player(p[2]);
+    expect(after.mission.key).toBe(before.mission.key);
+    expect(after.notices).toHaveLength(before.notices.length);
+    expect((await player(p[0])).abilityCharges).toBe(1);
+  });
+
+  it('surpresas continuam chegando durante a partida, mas nunca na soneca', async () => {
+    world.clock.set('2026-12-27T20:00:00-04:00');
+    const { roomId } = await startGame(world, 6, { settings: { hours: 20, sleepWindowEnabled: true, sleepStartHour: 2, sleepEndHour: 8 } });
+    const at = [];
+    for (let r = await room(roomId); at.length < 8; r = await room(roomId)) {
+      at.push(r.nextSurpriseAt);
+      world.clock.set(r.nextSurpriseAt);
+      await world.engine.tick(roomId);
+    }
+    for (const x of at) {
+      const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Cuiaba', hour: 'numeric', hourCycle: 'h23' }).format(x));
+      expect(hour >= 2 && hour < 8).toBe(false);
+    }
+    expect(new Set(at.map(Number)).size).toBe(8);
+  });
+
+  it('cada micro-missão vale 1 ponto, e 2 pontos compram uma troca de missão', async () => {
     const { roomId, p } = await startGame(world, 4);
     for (let i = 0; i < 2; i += 1) {
       const { nextMicroAt } = await room(roomId);
@@ -353,8 +399,66 @@ describe('habilidades e micro-missões', () => {
       await world.engine.completeMicro(p[0]);
       await expect(world.engine.completeMicro(p[0])).rejects.toMatchObject({ code: 'NO_MICRO' });
     }
-    expect((await player(p[0])).swapCharges).toBe(1);
     expect(await MicroMission.countDocuments({ playerId: p[0], status: 'ACTIVE' })).toBe(0);
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(2);
+    await world.engine.redeem(p[0], 'SWAP');
+    expect((await player(p[0])).swapCharges).toBe(1);
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(0);
+    await expect(world.engine.redeem(p[0], 'SWAP')).rejects.toMatchObject({ code: 'NO_POINTS' });
+    for (const bad of ['constructor', undefined]) {
+      await expect(world.engine.redeem(p[0], bad)).rejects.toMatchObject({ code: 'INVALID_ACTION' });
+    }
+    // Deixar uma micro-missão passar não tira nada.
+    for (let i = 0; i < 2; i += 1) {
+      world.clock.set((await room(roomId)).nextMicroAt);
+      await world.engine.tick(roomId);
+    }
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(0);
+  });
+
+  it('a dica do que evitar fala da missão do caçador, sem entregar a missão nem o caçador', async () => {
+    const { roomId, p, names } = await startGame(world, 4);
+    const setMission = (key) =>
+      Player.updateOne({ _id: p[0] }, { $set: { mission: { key, text: 'qualquer', category: 'WARMUP', assignedAt: world.clock() } } });
+    await Player.updateOne({ _id: p[1] }, { $set: { microDone: 5 } });
+    await setMission('warmup-03'); // WhatsApp
+    const { text } = await world.engine.redeem(p[1], 'TIP');
+    expect(text).toBe('Cuidado com a tecnologia.');
+
+    // A mesma dica não é cobrada duas vezes.
+    await expect(world.engine.redeem(p[1], 'TIP')).rejects.toMatchObject({ code: 'TIP_STILL_VALID' });
+    expect((await viewOf(world, roomId, p[1])).me.points).toBe(3);
+    world.clock.advance(MIN);
+    await setMission('warmup-11'); // selfie
+    expect((await world.engine.redeem(p[1], 'TIP')).text).toBe('Cuidado com câmeras e fotos.');
+
+    const view = JSON.stringify(await viewOf(world, roomId, p[1]));
+    expect(view).not.toContain('warmup-');
+    expect(view).not.toContain('lastTipAbout');
+    expect(view).not.toContain(String(p[0]));
+    expect(JSON.stringify((await viewOf(world, roomId, p[1])).me.hints)).not.toContain(names[0]);
+  });
+
+  it('sem missão contra a vítima, a dica não é vendida', async () => {
+    const { roomId, p } = await startGame(world, 4);
+    await Player.updateOne({ _id: p[1] }, { $set: { microDone: 2 } });
+    await Player.updateOne({ _id: p[0] }, { $unset: { mission: 1 } });
+    await expect(world.engine.redeem(p[1], 'TIP')).rejects.toMatchObject({ code: 'NO_TIP' });
+    expect((await viewOf(world, roomId, p[1])).me.points).toBe(2);
+  });
+
+  it('missão cumprida vale 2 pontos, uma vez só, e fantasma não compra nada', async () => {
+    const { roomId, p } = await startGame(world, 4);
+    await strike(world, roomId, p[0]);
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(0);
+    await world.engine.respond(p[1], 'ACCEPT');
+    // Como se o servidor tivesse caído antes de concluir os efeitos.
+    await EliminationAttempt.updateOne({ hunterId: p[0] }, { $set: { settled: false } });
+    await world.engine.tick(roomId);
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(2);
+    await endRound(world, roomId);
+    await Player.updateOne({ _id: p[1] }, { $set: { microDone: 9 } });
+    await expect(world.engine.redeem(p[1], 'TIP')).rejects.toMatchObject({ code: 'NOT_ALIVE' });
   });
 
   it('a lista de nomes some depois do sorteio, menos para quem precisa escolher alguém', async () => {
@@ -365,15 +469,15 @@ describe('habilidades e micro-missões', () => {
     expect(await names(regular)).toBe(0);
     expect(await names(hostId)).toBe(5);
     expect(await names(saboteur)).toBe(5);
-    await world.engine.falseAlarm(saboteur, regular);
+    await world.engine.alarm(saboteur, regular);
     expect(await names(saboteur)).toBe(0);
   });
 
   it('fantasmas assombram; vivos não', async () => {
     const { roomId, p } = await startGame(world, 4);
     await expect(world.engine.haunt(p[1])).rejects.toMatchObject({ code: 'NOT_GHOST' });
-    await strike(world, roomId, p[0]);
-    await world.engine.respond(p[1], 'ACCEPT');
+    await knockOut(world, roomId, p[0]);
+    expect((await viewOf(world, roomId, p[1])).screen).toBe('GHOST');
     await world.engine.haunt(p[1]);
     const view = await viewOf(world, roomId, p[1]);
     expect(view.ghost.haunting.text).toBeTruthy();

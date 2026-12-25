@@ -1,12 +1,12 @@
 import { Crosshair, Drama, HeartPulse } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Button, Card, Sheet, cx } from '../components/ui.jsx';
-import { ROLES, dayAndTime, useGameContext } from '../lib/format.js';
+import { ROLES, dayAndTime, pointsLabel, useGameContext } from '../lib/format.js';
 
 const BADGE_ICON = { HUNTER: Crosshair, LUCKY: HeartPulse, CAMOUFLAGE: Drama };
 const OUTCOME = {
   OATH: ['Juramento', 'amber'],
-  CONCEDED: ['Eliminação confirmada', 'red'],
+  CONCEDED: ['Acusação confirmada', 'red'],
   RETREATED: ['Caçador recuou', 'cyan'],
   VOIDED: ['Caso arquivado', 'muted'],
 };
@@ -39,8 +39,9 @@ function People({ list }) {
             <span className="block truncate font-medium">{p.name}</span>
             <span className="block text-sm text-muted">{p.left ? 'Saiu por W.O.' : `Último papel: ${ROLES[p.role].name}`}</span>
           </span>
-          <span className="tnum text-sm text-muted">
-            {p.kills} {p.kills === 1 ? 'eliminação' : 'eliminações'}
+          <span className="tnum shrink-0 text-right text-sm text-muted">
+            <span className="block">{pointsLabel(p.points)}</span>
+            <span className="block">{p.kills === 1 ? '1 missão' : `${p.kills} missões`}</span>
           </span>
         </li>
       ))}
@@ -53,7 +54,7 @@ function TimelineEntry({ e }) {
     return (
       <>
         <p>
-          <strong>{e.hunterName}</strong> pegou <strong className="text-red">{e.victimName}</strong>
+          <strong>{e.hunterName}</strong> pegou <strong>{e.victimName}</strong>
         </p>
         <p className="text-sm text-muted">{e.missionText}</p>
         {e.disputed && (
@@ -62,6 +63,20 @@ function TimelineEntry({ e }) {
           </Badge>
         )}
       </>
+    );
+  }
+  if (e.type === 'ROUND') {
+    return (
+      <p>
+        Fim da rodada {e.round}:{' '}
+        {e.loserName ? (
+          <>
+            <strong className="text-red">{e.loserName}</strong> {e.out ? 'saiu do jogo' : 'perdeu uma vida'}
+          </>
+        ) : (
+          'ninguém saiu'
+        )}
+      </p>
     );
   }
   return (
@@ -109,7 +124,7 @@ export default function Dossier() {
         <ol className="space-y-5 border-l-2 border-line pl-5">
           {d.timeline.map((e, i) => (
             <li key={i} className="relative">
-              <span className="absolute top-1.5 -left-[1.6rem] size-2.5 rounded-full bg-red" aria-hidden />
+              <span className={cx('absolute top-1.5 -left-[1.6rem] size-2.5 rounded-full', e.type === 'MISSION' || (e.type === 'ROUND' && !e.loserName) ? 'bg-muted' : 'bg-red')} aria-hidden />
               <time className="tnum text-sm text-muted" dateTime={e.at}>
                 {dayAndTime(e.at)}
               </time>
@@ -151,7 +166,7 @@ export default function Dossier() {
 
       <Card>
         <h2 className="display text-3xl">Ranking dos ganhadores</h2>
-        <p className="mb-3 text-sm text-muted">Só quem chegou vivo ao fim.</p>
+        <p className="mb-3 text-sm text-muted">Os últimos sobreviventes do círculo.</p>
         <People list={d.ranking} />
       </Card>
 

@@ -8,20 +8,24 @@ import { PHASE } from './constants.js';
 /**
  * WhatsApp. As mensagens saem do número de uma pessoa que também joga e que vê
  * tudo o que envia. Por isso elas não trazem nome, papel, missão, resultado nem
- * link pessoal, e nunca vão para um jogador só.
+ * link pessoal, e nunca vão para um jogador só. A única exceção é a imagem do
+ * pódio, que vai com FINISHED, quando não há mais segredo.
  */
 export const BROADCAST = Object.freeze({
   STARTED: '🔥 *O jogo começou!*\nAbra o app em segredo:',
   NEWS: '🎯 *Nova missão em breve!*\nAbra o app para não perder o prazo:',
+  ROUND: '🔄 *Começou uma nova rodada!*\nAbra o app em segredo para ver o que mudou:',
+  CLOCK: '⏰ *O relógio da rodada começou!*\nAbra o app e cumpra a sua missão antes que ele zere:',
   ROLES: '🎭 *Os papéis mudaram!*\nAbra o app em segredo para ver o seu:',
   FINAL_STRETCH: '⏳ *Reta final!*\nAbra o app antes que o tempo acabe:',
-  FINISHED: '🏁 *O jogo acabou!*\nO Dossiê Final está aberto no app:',
+  FINISHED: '🏁 *O jogo acabou!*\nO Dossiê Final, com tudo o que aconteceu, está aberto no app:',
   TEST: '✅ *Teste de WhatsApp.*\nSe você recebeu esta mensagem, os avisos do jogo estão funcionando.',
 });
 
 /**
- * Usado tanto pelas micro-missões reais quanto pelo Falso Alarme do Sabotador.
- * É o mesmo objeto de propósito: os dois avisos têm que ser indistinguíveis.
+ * Usado pelas micro-missões, pelas missões que o jogo troca de surpresa e pelo
+ * Alarme do Sabotador. É o mesmo objeto de propósito: quem recebe não pode saber
+ * de onde veio.
  */
 export const NEW_MISSION = Object.freeze({
   kind: 'NEW_MISSION',
@@ -47,12 +51,12 @@ export const MSG = {
   }),
   victimAlert: (missionText) => ({
     kind: 'VICTIM_ALERT',
-    title: 'Você foi eliminado?',
-    text: `Causa da morte: ${missionText}`,
+    title: 'Alguém diz que te pegou',
+    text: `Como foi: ${missionText}`,
   }),
   proofRequested: () => ({
     kind: 'PROOF_REQUESTED',
-    title: 'Sua eliminação foi contestada!',
+    title: 'Sua missão foi contestada!',
     text: 'Escreva em 1 frase curta um detalhe da cena para provar que realmente aconteceu.',
   }),
   verdictRequested: () => ({
@@ -63,42 +67,68 @@ export const MSG = {
   shieldBlockedHunter: () => ({
     kind: 'SHIELD',
     title: 'O alvo estava protegido',
-    text: 'Um escudo bloqueou a eliminação. Espere o cooldown acabar para tentar de novo.',
+    text: 'Um escudo bloqueou a sua missão. Ela não valeu, mas você pode tentar de novo daqui a pouco.',
   }),
   shieldUsed: () => ({
     kind: 'SHIELD_USED',
     title: 'Seu escudo te salvou',
-    text: 'Alguém tentou te eliminar e o escudo bloqueou. Ele não volta mais.',
+    text: 'Alguém te pegou, mas o escudo bloqueou e você não perdeu ponto. Ele já foi gasto.',
   }),
   survivedByRetreat: () => ({
     kind: 'SURVIVED',
-    title: 'Você continua vivo',
-    text: 'O caçador recuou. A tentativa foi cancelada.',
+    title: 'O caçador recuou',
+    text: 'A acusação contra você foi cancelada. Você não perdeu nada.',
   }),
   survivedByVoid: () => ({
     kind: 'SURVIVED',
     title: 'Caso encerrado',
-    text: 'A acusação contra você foi arquivada. Você continua vivo.',
+    text: 'A acusação contra você foi arquivada. Você não perdeu nada.',
   }),
   retreated: () => ({
     kind: 'RETREATED',
-    title: 'Tentativa cancelada',
-    text: 'Sua próxima missão chega quando o cooldown acabar.',
+    title: 'Você recuou',
+    text: 'A missão não valeu. Outra chega daqui a pouco.',
   }),
   oathAgainstYou: () => ({
     kind: 'OATH',
     title: 'A vítima usou o Juramento',
-    text: 'A eliminação foi anulada. Uma nova missão chega no fim do cooldown, e o caso vai para o Dossiê Final.',
+    text: 'A sua missão foi anulada, e o caso vai para o Dossiê Final. Outra chega daqui a pouco.',
   }),
-  eliminated: (byTimeout) => ({
+  clockStarted: () => ({
+    kind: 'CLOCK',
+    title: 'O relógio da rodada começou',
+    text: 'Alguém já cumpriu uma missão. Cumpra a sua antes que o tempo acabe.',
+  }),
+  roundStarted: (number, outcome) => ({
+    kind: 'ROUND',
+    title: `Rodada ${number}`,
+    text: `${{ NONE: 'Ninguém saiu na rodada anterior.', LIFE: 'Alguém perdeu uma vida na rodada anterior.', OUT: 'Uma pessoa saiu do jogo na rodada anterior.' }[outcome]} Você tem um novo alvo e uma nova missão.`,
+  }),
+  missionDone: (pointBack) => ({
+    kind: 'MISSION_DONE',
+    title: 'Missão cumprida!',
+    text: `Você ganhou 2 pontos e está protegido até o fim da rodada.${pointBack ? ' Como marcou antes de ser pego, o ponto que tinha perdido voltou.' : ''}`,
+  }),
+  caught: ({ lostPoint, safe, byTimeout }) => ({
+    kind: 'CAUGHT',
+    title: lostPoint ? 'Você foi pego e perdeu 1 ponto' : 'Você foi pego, mas não perdeu nada',
+    text:
+      (byTimeout ? 'O tempo de resposta acabou. ' : '') +
+      (lostPoint
+        ? safe
+          ? 'Você está protegido nesta rodada, então continua no jogo.'
+          : 'Você continua no jogo. Cumpra a sua missão antes do fim da rodada para se proteger.'
+        : 'Você marcou a sua missão antes, então está protegido.'),
+  }),
+  lifeLost: (left) => ({
+    kind: 'LIFE_LOST',
+    title: 'Você perdeu uma vida',
+    text: `Você tinha menos pontos entre quem não cumpriu a missão. ${left === 1 ? 'Só resta 1 vida.' : `Restam ${left} vidas.`}`,
+  }),
+  eliminated: () => ({
     kind: 'ELIMINATED',
-    title: 'Você foi eliminado',
-    text: byTimeout ? 'O tempo de resposta acabou. Agora você é um Fantasma.' : 'Agora você é um Fantasma. Não conte para ninguém.',
-  }),
-  newTargetByKill: () => ({
-    kind: 'NEW_TARGET',
-    title: 'Eliminação confirmada!',
-    text: 'Você herdou um novo alvo e uma nova missão.',
+    title: 'Você saiu na rodada',
+    text: 'Você tinha menos pontos entre quem não cumpriu a missão. Agora você é um Fantasma. Não conte para ninguém.',
   }),
   newTargetByWO: () => ({
     kind: 'NEW_TARGET',
@@ -110,12 +140,12 @@ export const MSG = {
       ? {
           kind: 'PHASE',
           title: 'Fase 2: Aceleração',
-          text: 'Missões mais rápidas. Quem não elimina ninguém fica Marcado. Sua missão mudou.',
+          text: 'Missões mais rápidas. Quem demora demais para cumprir fica Marcado. Sua missão mudou.',
         }
       : {
           kind: 'PHASE',
           title: 'Fase 3: Morte Súbita',
-          text: 'Missões instantâneas e quase sem espera. Sua missão mudou.',
+          text: 'Missões instantâneas, uma atrás da outra. Sua missão mudou.',
         },
   rolesChanged: () => ({
     kind: 'ROLES',
@@ -130,12 +160,12 @@ export const MSG = {
   youAreMarked: () => ({
     kind: 'MARKED',
     title: 'Você está Marcado',
-    text: 'Faz tempo que você não elimina ninguém. Seu caçador ganhou uma dica sobre você.',
+    text: 'Faz tempo que você não cumpre uma missão. Seu caçador ganhou uma dica sobre você.',
   }),
   tiebreak: () => ({
     kind: 'TIEBREAK',
     title: 'Desempate aberto',
-    text: 'Eliminações rápidas liberadas. Vote em quem merece vencer se sobrar mais de um.',
+    text: 'O jogo está acabando. Vote em quem merece vencer se sobrar mais de um.',
   }),
   gameOver: (winnerName) => ({
     kind: 'GAME_OVER',
@@ -147,9 +177,12 @@ export const MSG = {
 /** Log da sala: visível para todos, por isso nunca cita nomes nem missões. */
 export const LOG = {
   started: (n) => `O jogo começou com ${n} jogadores.`,
-  killed: () => 'Alguém foi eliminado em silêncio.',
+  clock: (n) => `Rodada ${n}: a primeira missão foi cumprida e o relógio começou.`,
+  roundEnded: (n, outcome) =>
+    `Fim da rodada ${n}: ${{ NONE: 'ninguém saiu.', LIFE: 'alguém perdeu uma vida.', OUT: 'uma pessoa saiu do jogo.' }[outcome]}`,
+  missionDone: () => 'Alguém cumpriu uma missão.',
   shielded: () => 'Um escudo salvou alguém.',
-  contested: () => 'Uma eliminação foi contestada.',
+  contested: () => 'Uma missão foi contestada.',
   retreated: () => 'Um caçador recuou.',
   oath: () => 'Um Juramento foi usado. O caso vai para o Dossiê.',
   wo: () => 'Um jogador saiu do jogo. O círculo se fechou.',

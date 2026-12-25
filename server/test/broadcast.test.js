@@ -21,7 +21,7 @@ describe('avisos por WhatsApp', () => {
   it('são idênticos para todos e não entregam nada, do início ao fim da partida', async () => {
     const { roomId, p } = await startGame(world, 6, { roles: { 3: ['MEDIC', 1], 4: ['SABOTEUR', 2] } });
     const e = world.engine;
-    await e.falseAlarm(p[4], p[2]);
+    await e.alarm(p[4], p[2]);
     await strike(world, roomId, p[0]);
     await e.respond(p[1], 'CONTEST');
     await e.submitProof(p[0], 'Foi na cozinha, perto da geladeira');
@@ -30,16 +30,19 @@ describe('avisos por WhatsApp', () => {
     await strike(world, roomId, p[4]);
     await e.respond(p[5], 'ACCEPT');
     await e.leave(p[3]);
-    for (let i = 0; i < 60; i += 1) {
-      world.clock.advance(40 * MIN);
+    for (let i = 0; i < 100; i += 1) {
+      world.clock.advance(20 * MIN);
       await e.tick(roomId);
+      // Alguém cumpre uma missão de vez em quando, para as rodadas andarem.
+      const [x] = await Player.find({ roomId, status: 'ALIVE', cooldownUntil: { $exists: false } }).lean();
+      if (x && i % 8 === 0) await e.claimKill(x._id).catch(() => {});
     }
     expect((await room(roomId)).status).toBe('FINISHED');
 
     const people = await Player.find({ roomId }).lean();
     const messages = await all(roomId);
-    expect(new Set(messages.map((m) => m.kind))).toEqual(new Set(['STARTED', 'NEWS', 'ROLES', 'FINAL_STRETCH', 'FINISHED']));
-    expect(new Set(messages.map((m) => m.body)).size).toBe(5);
+    expect(new Set(messages.map((m) => m.kind))).toEqual(new Set(['STARTED', 'NEWS', 'CLOCK', 'ROUND', 'ROLES', 'FINAL_STRETCH', 'FINISHED']));
+    expect(new Set(messages.map((m) => m.body)).size).toBe(new Set(messages.map((m) => m.kind)).size);
     const text = messages.map((m) => m.body).join('\n');
     for (const x of people) {
       expect(text).not.toContain(x.realName);
@@ -62,7 +65,7 @@ describe('avisos por WhatsApp', () => {
     expect(await all(r._id)).toHaveLength(0);
   });
 
-  it('agrupa pedidos próximos: no máximo um aviso a cada 15 min', async () => {
+  it('agrupa pedidos próximos: cerca de um aviso a cada 15 min', async () => {
     const { roomId, p } = await startGame(world, 8, { settings: quiet });
     await world.engine.tick(roomId);
     for (const x of [p[0], p[2], p[4], p[6]]) await strike(world, roomId, x); // 11 min cada
@@ -81,8 +84,8 @@ describe('avisos por WhatsApp', () => {
       world.clock.advance(MIN);
       await world.engine.tick(roomId);
     }
-    expect((await waves(roomId)).some((w) => w[0].kind === 'NEWS' && w[0].nextAttemptAt.getTime() >= alertAt)).toBe(true);
-    expect((await player(p[1])).status).toBe('ALIVE');
+    expect((await waves(roomId)).some((w) => w[0].kind === 'CLOCK' && w[0].nextAttemptAt.getTime() >= alertAt)).toBe(true);
+    expect((await player(p[1])).caught).toBe(0);
   });
 
   it('ninguém é acordado: durante a soneca o aviso espera', async () => {
@@ -97,7 +100,7 @@ describe('avisos por WhatsApp', () => {
     expect((await waves(roomId)).map((w) => w[0].kind)).toEqual(['STARTED']);
     world.clock.set('2026-12-26T08:00:01-04:00');
     await world.engine.tick(roomId);
-    // Às 8h os papéis também mudam: os dois motivos viram um aviso só.
-    expect((await waves(roomId)).map((w) => w[0].kind)).toEqual(['STARTED', 'ROLES']);
+    // Às 8h os papéis também mudam: tudo vira um aviso só, com o motivo mais urgente.
+    expect((await waves(roomId)).map((w) => w[0].kind)).toEqual(['STARTED', 'CLOCK']);
   });
 });

@@ -1,7 +1,8 @@
+import { Heart } from 'lucide-react';
 import { useState } from 'react';
 import { ROLES, countdown, useGameContext, useNow } from '../lib/format.js';
 import { RoleIcon } from './Roles.jsx';
-import { Badge, Button, Card, Pips, Sheet } from './ui.jsx';
+import { Badge, Button, Card, Pips, Sheet, cx } from './ui.jsx';
 
 const SEEN = 'role-seen';
 
@@ -13,6 +14,19 @@ function useUnseenRole({ me, room }) {
     setSeen(me.roleSince);
   };
   return [me.roleSince !== room.startedAt && me.roleSince !== seen, markSeen];
+}
+
+function Lives({ total, left }) {
+  return (
+    <div className="mt-4 flex items-center justify-between gap-3">
+      <h3 className="font-semibold">Suas vidas</h3>
+      <span className="flex gap-1.5" role="img" aria-label={`${left} de ${total}`}>
+        {Array.from({ length: total }, (_, i) => (
+          <Heart key={i} className={cx('size-5', i < left ? 'fill-red text-red' : 'text-line')} aria-hidden />
+        ))}
+      </span>
+    </div>
+  );
 }
 
 function NextChange({ at }) {
@@ -39,7 +53,7 @@ export function RoleCard() {
   };
   const alarm = async (p) => {
     setChoosing(false);
-    if (await run('/ability/false-alarm', { playerId: p.id })) flash({ id: Date.now(), title: `Falso alarme enviado para ${p.name}.` });
+    if (await run('/ability/alarm', { playerId: p.id })) flash({ id: Date.now(), title: `Alarme enviado para ${p.name}.` });
   };
 
   return (
@@ -55,6 +69,7 @@ export function RoleCard() {
         {unseen && <Badge tone="amber">Novo</Badge>}
       </div>
 
+      {room.settings.lives > 1 && <Lives total={room.settings.lives} left={me.livesLeft} />}
       <div className="mt-4 flex items-center justify-between gap-3">
         <h3 className="font-semibold">Seu poder: {role.power}</h3>
         <Pips total={role.charges} left={left} label="usos restantes" />
@@ -69,7 +84,7 @@ export function RoleCard() {
       )}
       {me.role === 'SABOTEUR' && left > 0 && (
         <Button variant="quiet" className="mt-4" onClick={() => setChoosing(true)}>
-          Enviar Falso Alarme
+          Usar Alarme
         </Button>
       )}
       {unseen && (
@@ -79,9 +94,9 @@ export function RoleCard() {
       )}
       <NextChange at={room.nextRolesAt} />
 
-      <Sheet open={choosing} onClose={() => setChoosing(false)} title="Assustar quem?">
+      <Sheet open={choosing} onClose={() => setChoosing(false)} title="Trocar a missão de quem?">
         <p className="mb-3 text-sm text-muted">
-          A pessoa recebe um aviso idêntico ao de uma missão de verdade. Se ela já virou fantasma, a carga é gasta do mesmo jeito.
+          A pessoa vê no app o mesmo aviso de quando o jogo troca missões sozinho. Nada vai para o WhatsApp. Se ela já marcou a missão ou virou fantasma, nada muda, e a carga é gasta do mesmo jeito.
         </p>
         <ul className="divide-y divide-line">
           {room.players

@@ -1,17 +1,29 @@
 # Círculo Oculto
 
-Jogo social de missões secretas para festas, no estilo Battle Royale. Cada convidado tem um alvo e uma missão na vida real; quem elimina o alvo herda o alvo dele. Vence quem sobrar.
+Jogo social de missões secretas para festas, no estilo Battle Royale. Cada convidado tem um alvo e uma missão na vida real; a cada rodada, no máximo uma pessoa sai do jogo. Vence quem sobrar.
+
+### Como é uma rodada
+
+1. Todos recebem um alvo e uma missão novos. O relógio ainda não corre.
+2. Quando a primeira missão é cumprida, o relógio da rodada começa para todos.
+3. Quem cumpre a missão ganha 2 pontos e fica **protegido** até o fim da rodada, mesmo que também seja pego.
+4. Quem é pego antes de marcar a própria missão perde 1 ponto, mas continua no jogo e ainda pode se proteger.
+5. Quando o relógio zera, perde uma vida quem tem menos pontos entre os que não cumpriram. Empate se resolve por sorteio. Se todos cumprirem, ninguém perde nada.
+
+O anfitrião escolhe se cada um começa com 1 (padrão), 2 ou 3 vidas.
+
+### Papéis
 
 Cada vivo também tem um papel secreto, com um poder, que muda de tempos em tempos:
 
 | Papel | Poder |
 | --- | --- |
-| Médico | Escudo: bloqueia a primeira tentativa de eliminação contra ele |
+| Médico | Escudo: anula a primeira acusação contra ele |
 | Detetive | Radar: 1 pista verdadeira sobre quem o está caçando |
-| Sabotador | Falso Alarme: 2 avisos falsos de nova missão para quem ele escolher |
+| Sabotador | Alarme: troca de surpresa a missão de quem ele escolher, até 2 vezes |
 | Sobrevivente | Trocar Missão: sorteia outra missão, até 2 vezes |
 
-Quem é eliminado vira fantasma: perde o papel, assombra os vivos e fica fora do ranking dos ganhadores.
+Quem perde todas as vidas vira fantasma: perde o papel, assombra os vivos e não pode mais vencer.
 
 App web mobile-first (PWA), sem login. Um único container serve a API, o WebSocket e o frontend na porta 3000.
 
@@ -52,13 +64,14 @@ Mantenha **1 réplica**: a ordem das ações de cada sala é garantida dentro do
 ```
 server/src
 ├── engine/
-│   ├── attemptMachine.js   tabela pura de transições da eliminação
+│   ├── attemptMachine.js   tabela pura de transições de uma acusação
 │   ├── GameEngine.js       comandos dos jogadores e tick do scheduler
 │   ├── RoomContext.js      carrega e grava a sala em ordem segura
 │   ├── view.js             o que cada jogador pode ver
-│   ├── time.js             fases, prazos e janela de soneca
+│   ├── time.js             fases, relógio das rodadas, prazos e soneca
 │   └── messages.js         textos do app, avisos de WhatsApp e log
 ├── services/whatsapp.js    fila persistente e envio pela Evolution API
+├── services/podium.js      imagem com os 3 últimos sobreviventes
 ├── data/missionsSeed.js    91 missões
 └── models/                 schemas do MongoDB
 client/src
@@ -69,10 +82,10 @@ client/src
 - **O servidor decide tudo.** O navegador recebe o estado já projetado e a tela a mostrar. A vítima nunca recebe nada sobre o caçador.
 - **Nenhum timer em memória.** Todos os prazos são datas no MongoDB, verificadas a cada 5 segundos.
 - **Queda no meio de uma ação não corrompe a partida.** A transição é gravada primeiro com `settled: false`; os efeitos são idempotentes e o próximo tick termina o que faltou.
-- **WhatsApp sem pistas.** Os envios saem do número de alguém que também joga, então a mensagem é a mesma para a sala inteira, sem nome, papel, missão ou resultado, e leva só o link comum da sala. Avisos próximos são agrupados (no máximo um a cada 15 min) e esperam o fim da soneca.
+- **WhatsApp sem pistas.** Os envios saem do número de alguém que também joga, então a mensagem é a mesma para a sala inteira, sem nome, papel, missão ou resultado, e leva só o link comum da sala. Avisos próximos são agrupados (cerca de um a cada 15 min, ou menos se a rodada for curta) e esperam o fim da soneca. A única exceção é o fim do jogo, quando todos recebem a imagem do pódio. Se a imagem falhar, vai só o texto.
 - **Soneca.** O prazo já é calculado pulando a janela, então não há nada para pausar ou retomar.
 
-### Estados de uma eliminação
+### Estados de uma acusação
 
 ```
 PENDING_DELAY ─┬─ escudo ──────────────► BLOCKED_BY_SHIELD
@@ -86,21 +99,29 @@ PENDING_DELAY ─┬─ escudo ──────────────► BLO
                                                     └─ Juramento ───────► OVERTURNED_BY_OATH
 ```
 
-Qualquer estado aberto vai para `VOIDED` quando a tentativa perde o sentido: W.O. de um dos lados, morte do caçador ou fim da partida.
+Qualquer estado aberto vai para `VOIDED` quando a tentativa perde o sentido: W.O. de um dos lados ou fim da partida.
 
 ### Regras que o código define além do básico
 
-- Cooldown após eliminação: 15 min no Aquecimento, 5 min na Aceleração, nenhum na Morte Súbita.
-- Fica Marcado quem passa 20% da partida sem eliminar ninguém, a partir da Aceleração.
-- O desempate abre 30 min antes do fim, ou no início da Morte Súbita em partidas curtas. A votação fecha 1 min antes do fim. Empate se resolve por eliminações, depois por Juramento guardado, depois por ordem de entrada.
+- A vítima é avisada entre 3 e 5 min depois da marcação, em um momento sorteado, em todas as fases.
+- O relógio da rodada só aparece junto com esse aviso, para não entregar o minuto da cena. A duração dele é calculada de novo a cada rodada: divide o tempo acordado que resta pelas rodadas que faltam e desconta a espera até a primeira missão, medida nas rodadas anteriores. O mínimo são 5 min.
+- Missão marcada antes de o relógio zerar ainda vale. A rodada espera as respostas em aberto, com prazo de pelo menos 5 min.
+- Quem marcou a própria missão antes de ser pego não perde o ponto. Se a confirmação vier depois, o ponto volta.
+- W.O. tira do jogo na hora, com qualquer número de vidas, e não conta como a pessoa da rodada.
+- Quem cumpre a missão recebe outra contra o mesmo alvo, para somar pontos. Espera antes de tentar de novo: 15 min no Aquecimento, 5 min na Aceleração, nenhuma na Morte Súbita, e nunca mais que 1/3 do relógio da rodada.
+- O próprio jogo também troca missões de surpresa, com o mesmo aviso do Alarme do Sabotador e na mesma quantidade, para ninguém saber se foi uma pessoa. Nada disso passa pelo WhatsApp.
+- Cada pessoa tem 1 Juramento para a partida inteira.
+- Fica Marcado quem passa 20% da partida sem cumprir nenhuma missão, a partir da Aceleração.
+- O desempate abre 30 min antes do fim, ou no início da Morte Súbita em partidas curtas. A votação fecha 1 min antes do fim. Empate se resolve por pontos, depois por vidas, depois por missões cumpridas, depois por ordem de entrada.
 - No desempate, os prazos de resposta caem para 3 min e os cooldowns para no máximo 1 min.
 - O fim do jogo tem data e hora exatas, entre 1 h e 72 h depois do início. As fases são calculadas sobre esse intervalo.
-- Os papéis dos vivos são sorteados de novo a cada 1/6 da partida, entre 20 min e 4 h. Nunca na soneca nem depois que o desempate abre. Ninguém repete o papel, a não ser que seja impossível, e o poder não usado se perde. As trocas ganhas em micro-missões ficam.
-- O ranking final tem só quem chegou vivo ao fim. Os fantasmas aparecem numa lista à parte e ainda podem ganhar medalhas.
+- Os papéis dos vivos são sorteados de novo a cada 1/6 da partida, entre 20 min e 4 h. Nunca na soneca nem depois que o desempate abre. Ninguém repete o papel, a não ser que seja impossível, e o poder não usado se perde. As trocas compradas com pontos ficam.
+- O ranking final tem quem chegou vivo ao fim. Se forem menos de 3, os últimos a cair completam o pódio. Os outros fantasmas aparecem numa lista à parte e ainda podem ganhar medalhas.
+- Pontos: missão cumprida vale 2, micro-missão vale 1 e ser pego antes de marcar a sua tira 1. O total pode ficar negativo e vale a partida inteira. Com 2 pontos se compra uma dica do que evitar (o tema da missão que o caçador tem naquele momento, sem citar a missão nem o caçador) ou uma Trocar Missão. Não cumprir uma micro-missão não tira nada.
 - Micro-missões chegam em ondas, iguais para todos, e nunca durante a soneca.
 - A missão com álcool pode ser trocada de graça por qualquer jogador (`freeSwap` no seed).
 - A lista de nomes da sala some depois do sorteio. Só o anfitrião (para remover alguém) e o Sabotador (para escolher o alvo do alarme) ainda a recebem.
-- O Falso Alarme lista todos os participantes, inclusive fantasmas, para não revelar quem já morreu.
+- O Alarme lista todos os participantes, inclusive fantasmas, para não revelar quem já morreu.
 
 Os valores ficam em `server/src/engine/constants.js`.
 

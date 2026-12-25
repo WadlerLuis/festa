@@ -10,18 +10,18 @@ afterAll(() => world.close());
 
 const PROOF = 'Foi na cozinha, perto da geladeira';
 
-describe('eliminação normal', () => {
-  it('delay → alerta → aceitar: vítima vira fantasma e o caçador herda o alvo', async () => {
+describe('missão cumprida', () => {
+  it('delay → alerta → aceitar: o caçador pontua e fica protegido, a vítima perde 1 ponto e continua viva', async () => {
     const { roomId, p } = await startGame(world, 4);
-    const [A, B, C] = p;
+    const [A, B] = p;
     const before = await player(A);
     await world.engine.claimKill(A);
 
     let attempt = await attemptBy(A);
     const delay = attempt.triggerAt - world.clock();
     expect(attempt.state).toBe('PENDING_DELAY');
-    expect(delay).toBeGreaterThanOrEqual(180_000);
-    expect(delay).toBeLessThanOrEqual(600_000);
+    expect(delay).toBeGreaterThanOrEqual(3 * MIN);
+    expect(delay).toBeLessThanOrEqual(5 * MIN);
 
     // Antes do disparo, a vítima não recebe nenhum sinal.
     await world.engine.tick(roomId);
@@ -36,15 +36,19 @@ describe('eliminação normal', () => {
 
     await world.engine.respond(B, 'ACCEPT');
     const [a, b] = [await player(A), await player(B)];
-    expect(b.status).toBe('GHOST');
-    expect(b.eliminationReason).toBe('MISSION');
-    expect(sameId(a.targetId, C)).toBe(true);
-    expect(a.kills).toBe(1);
+    expect(b).toMatchObject({ status: 'ALIVE', caught: 1, livesLeft: 1 });
+    expect((await viewOf(world, roomId, B)).me.points).toBe(-1);
+    expect((await noticesTo(B, 'CAUGHT'))[0].title).toContain('perdeu 1 ponto');
+    // O alvo é o mesmo até o fim da rodada, com outra missão.
+    expect(sameId(a.targetId, B)).toBe(true);
     expect(a.mission.key).not.toBe(before.mission.key);
+    expect(a.kills).toBe(1);
     expect(a.cooldownUntil - world.clock()).toBe(15 * MIN);
-    expect((await viewOf(world, roomId, B)).screen).toBe('GHOST');
-    expect(await noticesTo(A, 'NEW_TARGET')).toHaveLength(1);
-    expect(await circleOfAlive(roomId)).toEqual({ aliveCount: 3, closed: true });
+    const view = await viewOf(world, roomId, A);
+    expect(view.me.points).toBe(2);
+    expect(view.round.safe).toBe(true);
+    expect(await noticesTo(A, 'MISSION_DONE')).toHaveLength(1);
+    expect(await circleOfAlive(roomId)).toEqual({ aliveCount: 4, closed: true });
     await expect(world.engine.claimKill(A)).rejects.toMatchObject({ code: 'COOLDOWN' });
   });
 
@@ -76,11 +80,12 @@ describe('eliminação normal', () => {
     await strike(world, roomId, p[0]);
     world.clock.advance(29 * MIN);
     await world.engine.tick(roomId);
-    expect((await player(p[1])).status).toBe('ALIVE');
+    expect((await attemptBy(p[0])).state).toBe('AWAITING_VICTIM_RESPONSE');
     world.clock.advance(2 * MIN);
     await world.engine.tick(roomId);
     expect((await attemptBy(p[0])).state).toBe('CONFIRMED');
-    expect((await player(p[1])).status).toBe('GHOST');
+    expect(await player(p[1])).toMatchObject({ status: 'ALIVE', caught: 1 });
+    expect((await noticesTo(p[1], 'CAUGHT'))[0].text).toContain('O tempo de resposta acabou');
   });
 
   it('não aceita segunda tentativa nem cliques repetidos', async () => {
@@ -96,35 +101,47 @@ describe('eliminação normal', () => {
     await expect(world.engine.claimKill(p[1])).rejects.toMatchObject({ code: 'ANSWER_FIRST' });
   });
 
-  it('tentativa em aberto de quem morre é anulada e a vítima dela é avisada', async () => {
+  it('quem marca primeiro não perde o ponto, mesmo que a confirmação demore mais', async () => {
     const { roomId, p } = await startGame(world, 5);
     const [A, B, C] = p;
-    await world.engine.claimKill(B);
+    await world.engine.claimKill(B); // B marcou antes de ser pego por A
+    world.clock.advance(MIN);
     await strike(world, roomId, A);
-    expect((await viewOf(world, roomId, C)).screen).toBe('VICTIM_ALERT');
     await world.engine.respond(B, 'ACCEPT');
-    expect((await attemptBy(B)).state).toBe('VOIDED');
-    const c = await player(C);
-    expect(c.status).toBe('ALIVE');
-    expect(c.notices.some((n) => n.kind === 'SURVIVED')).toBe(true);
-    expect(sameId((await player(A)).targetId, C)).toBe(true);
+    expect((await viewOf(world, roomId, B)).me.points).toBe(-1);
+    // A caçada de B não é anulada por ter sido pego.
+    await world.engine.respond(C, 'ACCEPT');
+    const b = await viewOf(world, roomId, B);
+    expect(b.me.points).toBe(2);
+    expect(b.round.safe).toBe(true);
+    expect((await noticesTo(B, 'MISSION_DONE'))[0].text).toContain('voltou');
+    expect(await player(C)).toMatchObject({ status: 'ALIVE', caught: 1 });
   });
 
-  it('dois últimos se atacando: vence quem confirmar primeiro', async () => {
-    const { roomId, p } = await startGame(world, 3);
-    await strike(world, roomId, p[0]);
-    await world.engine.respond(p[1], 'ACCEPT');
-    world.clock.advance(16 * MIN);
-    await world.engine.claimKill(p[0]);
-    await world.engine.claimKill(p[2]);
-    world.clock.advance(11 * MIN);
+  it('quem marca depois de ser marcado fica protegido, mas perde o ponto', async () => {
+    const { roomId, p } = await startGame(world, 5);
+    const [A, B, C] = p;
+    await world.engine.claimKill(A);
+    world.clock.advance(MIN);
+    world.clock.advance(5 * MIN);
     await world.engine.tick(roomId);
-    await world.engine.respond(p[2], 'ACCEPT');
-    const r = await room(roomId);
-    expect(r.status).toBe('FINISHED');
-    expect(sameId(r.winnerId, p[0])).toBe(true);
-    expect(await Player.countDocuments({ roomId, status: 'ALIVE' })).toBe(1);
-    expect(await EliminationAttempt.countDocuments({ roomId, open: true })).toBe(0);
+    await world.engine.respond(B, 'ACCEPT');
+    await strike(world, roomId, B);
+    await world.engine.respond(C, 'ACCEPT');
+    const b = await viewOf(world, roomId, B);
+    expect(b.me.points).toBe(1);
+    expect(b.round.safe).toBe(true);
+  });
+
+  it('já protegido, ser pego de novo não tira nada', async () => {
+    const { roomId, p } = await startGame(world, 5);
+    const [A, B, C] = p;
+    await strike(world, roomId, B);
+    await world.engine.respond(C, 'ACCEPT');
+    await strike(world, roomId, A);
+    await world.engine.respond(B, 'ACCEPT');
+    expect((await viewOf(world, roomId, B)).me.points).toBe(2);
+    expect((await noticesTo(B, 'CAUGHT'))[0].title).toContain('não perdeu nada');
   });
 });
 
@@ -148,7 +165,7 @@ describe('escudo do Médico', () => {
     expect((await attemptBy(A)).state).toBe('AWAITING_VICTIM_RESPONSE');
     await world.engine.respond(B, 'ACCEPT');
     b = await player(B);
-    expect(b.status).toBe('GHOST');
+    expect(b.caught).toBe(1);
   });
 });
 
@@ -193,7 +210,7 @@ describe('contestação com recuo', () => {
 });
 
 describe('contestação com Juramento', () => {
-  it('anula a eliminação, gasta o Juramento e grava o OathLog', async () => {
+  it('anula a missão, gasta o Juramento e grava o OathLog', async () => {
     const { roomId, p, names } = await startGame(world, 4);
     const [A, B] = p;
     const { mission } = await player(A);
@@ -229,7 +246,7 @@ describe('contestação com Juramento', () => {
     await world.engine.submitProof(A, PROOF);
     await expect(world.engine.verdict(B, 'OATH')).rejects.toMatchObject({ code: 'NO_OATHS' });
     await world.engine.verdict(B, 'CONCEDE');
-    expect((await player(B)).status).toBe('GHOST');
+    expect((await player(B)).caught).toBe(1);
   });
 
   it('valida a prova', async () => {
@@ -323,12 +340,12 @@ describe('soneca', () => {
     expect((await attemptBy(p[0])).deadlineAt).toEqual(new Date('2026-12-25T08:20:00-04:00'));
     world.clock.set('2026-12-25T07:59:00-04:00');
     await world.engine.tick(roomId);
-    expect((await player(p[1])).status).toBe('ALIVE');
+    expect((await player(p[1])).caught).toBe(0);
     // Missões continuam valendo na madrugada.
     await world.engine.claimKill(p[2]);
     world.clock.set('2026-12-25T08:21:00-04:00');
     await world.engine.tick(roomId);
-    expect((await player(p[1])).status).toBe('GHOST');
+    expect((await player(p[1])).caught).toBe(1);
     world.clock.advance(HOUR);
   });
 });

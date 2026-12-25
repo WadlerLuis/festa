@@ -15,7 +15,7 @@ export async function seedMissions() {
     missionsSeed.map((m) => ({
       updateOne: {
         filter: { key: m.key },
-        update: { $set: { category: m.category, text: m.text, freeSwap: Boolean(m.freeSwap) }, $setOnInsert: { active: true } },
+        update: { $set: { category: m.category, text: m.text, tip: m.tip ?? null, freeSwap: Boolean(m.freeSwap) }, $setOnInsert: { active: true } },
         upsert: true,
       },
     })),

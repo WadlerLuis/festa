@@ -17,20 +17,21 @@ function Deadline({ until, label }) {
   );
 }
 
-/** Vítima: só a causa da morte, nunca quem foi. */
+/** Vítima: só como foi, nunca quem foi. */
 export function VictimAlert() {
   const { state, run } = useGameContext();
   const [accepting, setAccepting] = useState(false);
-  const { accused } = state;
+  const { accused, round } = state;
   return (
     <div className="alarm min-h-dvh bg-blood">
       <main className="page flex min-h-dvh flex-col justify-between gap-8">
         <div>
           <h1 className="display text-7xl text-red">Alguém diz que te pegou</h1>
-          <p className="mt-8 text-sm opacity-70">Causa da morte</p>
+          <p className="mt-8 text-sm opacity-70">Como foi</p>
           <p className="mt-1 text-2xl leading-snug">{accused.missionText}</p>
+          <p className="mt-6 font-semibold">{round.safe ? 'Você está protegido: aceitar não te tira da rodada.' : 'Se for verdade, você perde 1 ponto, mas continua no jogo. Ainda dá tempo de cumprir a sua missão.'}</p>
         </div>
-        <Deadline until={accused.deadlineAt} label="Sem resposta até lá, a eliminação vale." />
+        <Deadline until={accused.deadlineAt} label="Sem resposta até lá, vale a acusação." />
         <div className="space-y-3">
           <Button variant="danger" onClick={() => setAccepting(true)}>
             Aceitar Destino
@@ -40,7 +41,9 @@ export function VictimAlert() {
           </Button>
         </div>
         <Sheet open={accepting} onClose={() => setAccepting(false)} title="Aceitar o destino?">
-          <p className="mb-5 text-muted">Você sai da disputa e vira fantasma. Não dá para voltar atrás.</p>
+          <p className="mb-5 text-muted">
+            Quem te pegou ganha 2 pontos e fica protegido. {round.safe ? 'Você continua protegido.' : 'Você perde 1 ponto e continua no jogo.'} Não dá para voltar atrás.
+          </p>
           <Button variant="danger" onClick={() => run('/kill/respond', { action: 'ACCEPT' })}>
             Sim, fui pego
           </Button>
@@ -61,11 +64,11 @@ export function HunterProof() {
   return (
     <main className="page flex min-h-dvh flex-col gap-7">
       <div>
-        <h1 className="display text-6xl text-amber">Sua eliminação foi contestada!</h1>
+        <h1 className="display text-6xl text-amber">Sua missão foi contestada!</h1>
         <p className="mt-4 text-lg">Escreva em 1 frase curta um detalhe da cena para provar que realmente aconteceu.</p>
       </div>
       <div className="rounded-2xl bg-panel p-5">
-        <p className="text-sm text-muted">Você disse que {target.name} caiu nesta missão</p>
+        <p className="text-sm text-muted">Você disse que {target.name} caiu nesta</p>
         <p className="mt-1">{hunting.missionText}</p>
       </div>
       <form
@@ -102,7 +105,7 @@ export function HunterProof() {
       </form>
       <Deadline until={hunting.deadlineAt} label="Sem prova até lá, você recua automaticamente." />
       <Sheet open={retreating} onClose={() => setRetreating(false)} title="Recuar?">
-        <p className="mb-5 text-muted">A vítima continua viva sem saber quem era você, e você fica 30 minutos sem poder agir.</p>
+        <p className="mb-5 text-muted">A missão não vale, e a outra pessoa não fica sabendo quem era você. Outra missão chega daqui a pouco.</p>
         <Button variant="danger" onClick={() => run('/kill/retreat')}>
           Recuar mesmo assim
         </Button>
@@ -121,11 +124,11 @@ export function VictimVerdict() {
     <main className="page flex min-h-dvh flex-col justify-between gap-8">
       <div>
         <h1 className="display text-6xl text-amber">O caçador respondeu</h1>
-        <p className="mt-6 text-sm text-muted">Causa da morte</p>
+        <p className="mt-6 text-sm text-muted">Como foi</p>
         <p className="mt-1">{accused.missionText}</p>
         <blockquote className="mt-6 rounded-2xl bg-panel p-6 text-2xl leading-snug break-words">“{accused.proofText}”</blockquote>
       </div>
-      <Deadline until={accused.deadlineAt} label="Sem resposta até lá, a eliminação vale." />
+      <Deadline until={accused.deadlineAt} label="Sem resposta até lá, vale a acusação." />
       <div className="space-y-3">
         <Button variant="danger" onClick={() => run('/kill/verdict', { action: 'CONCEDE' })}>
           Ok, fui pego
@@ -136,7 +139,7 @@ export function VictimVerdict() {
       </div>
       <Sheet open={swearing} onClose={() => setSwearing(false)} title="Jura mesmo?">
         <p className="mb-5 text-muted">
-          A eliminação é anulada, mas este é o seu único Juramento. A acusação e a prova aparecem para todos no Dossiê Final, com o seu nome.
+          A missão é anulada, mas este é o seu único Juramento no jogo inteiro. A acusação e a prova aparecem para todos no Dossiê Final, com o seu nome.
         </p>
         <Button variant="amber" onClick={() => run('/kill/verdict', { action: 'OATH' })}>
           Eu juro que não aconteceu

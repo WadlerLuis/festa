@@ -10,9 +10,9 @@ beforeAll(async () => {
 afterAll(() => world.close());
 
 describe('partidas inteiras simuladas', () => {
-  it.each([1, 2, 3, 4])('semente %i: círculo sempre fechado e exatamente 1 vencedor', async (seed) => {
+  it.each([1, 2, 3, 4, 5, 6])('semente %i: círculo fechado, no máximo 1 saída por rodada e exatamente 1 vencedor', async (seed) => {
     const rng = seededRng(seed * 101);
-    const { roomId, p } = await startGame(world, 9, { settings: { hours: 6, sleepWindowEnabled: seed % 2 === 0 } });
+    const { roomId, p } = await startGame(world, 9, { settings: { hours: 6, lives: 1 + (seed % 3), sleepWindowEnabled: seed % 2 === 0 } });
     const attemptOf = (query) => EliminationAttempt.findOne({ ...query, open: true }).lean();
     let r = await room(roomId);
     for (let step = 0; r.status === 'ACTIVE'; step += 1) {
@@ -30,25 +30,41 @@ describe('partidas inteiras simuladas', () => {
         else if (dice < 25) await tryAct(e.claimKill(x));
         else if (dice === 99) await tryAct(e.leave(x));
         else if (dice > 90) await tryAct(e.swapMission(x));
+        else if (dice > 80) await tryAct(e.completeMicro(x));
+        else if (dice > 70) await tryAct(e.redeem(x, dice % 2 ? 'TIP' : 'SWAP'));
       }
-      world.clock.advance(rng.int(12) * MIN);
+      // O servidor real confere a cada 5 s, então nunca pula a hora da apuração.
+      const next = new Date(+world.clock() + rng.int(12) * MIN);
+      world.clock.set(world.clock() < r.votingEndsAt && next > r.votingEndsAt ? r.votingEndsAt : next);
       await world.engine.tick(roomId);
       if (step % 7 === 0) await world.restart();
       r = await room(roomId);
+      // No máximo uma vida por rodada, e só quem não cumpriu a missão nela.
+      const lost = (await Player.find({ roomId }).lean()).flatMap((x) => x.lostRounds);
+      expect(new Set(lost).size).toBe(lost.length);
+      expect(lost.length).toBeLessThanOrEqual(r.rounds.length);
       if (r.status === 'ACTIVE') expect((await circleOfAlive(roomId)).closed).toBe(true);
     }
     const all = await Player.find({ roomId }).lean();
     expect(all.filter((x) => x.status === 'ALIVE').map((x) => String(x._id))).toEqual([String(r.winnerId)]);
-    // Ranking: só quem chegou vivo ao fim, em sequência a partir do 1º.
+    for (const x of all) {
+      const done = new Set((await EliminationAttempt.find({ hunterId: x._id, state: 'CONFIRMED' }).lean()).map((q) => q.round));
+      expect(x.lostRounds.filter((n) => done.has(n))).toEqual([]);
+      expect(x.lostRounds.length).toBeLessThanOrEqual(r.settings.lives);
+    }
+    // Ranking: quem chegou vivo ao fim, completado até 3 com os últimos a cair.
     const survivors = all.filter((x) => x.status === 'ALIVE' || x.eliminationReason === 'TIEBREAK').length;
-    const placements = all.filter((x) => x.placement).map((x) => x.placement).sort((a, b) => a - b);
-    expect(placements).toEqual(Array.from({ length: survivors }, (_, i) => i + 1));
+    const fallen = all.filter((x) => x.eliminationReason === 'ROUND').length;
+    const ranked = Math.max(survivors, Math.min(3, survivors + fallen));
+    const placements = all.filter((x) => x.placement).map((x) => x.placement).sort((q, w) => q - w);
+    expect(placements).toEqual(Array.from({ length: ranked }, (_, i) => i + 1));
     expect(r.finishedAt <= r.endsAt).toBe(true);
     expect(await EliminationAttempt.countDocuments({ roomId, $or: [{ open: true }, { settled: false }] })).toBe(0);
 
     const { dossier, screen } = await viewOf(world, roomId, p[0]);
     expect(screen).toBe('DOSSIER');
-    expect(dossier.timeline).toHaveLength(8);
+    // Uma saída por pessoa, menos a de quem venceu.
+    expect(dossier.timeline.filter((x) => ['WO', 'TIEBREAK'].includes(x.type) || x.out)).toHaveLength(8);
     expect(dossier.ranking[0].name).toBe(dossier.winnerName);
     expect(dossier.ranking.length + dossier.ghosts.length).toBe(9);
     expect(await WhatsappMessage.countDocuments({ roomId, kind: 'FINISHED' })).toBe(9);

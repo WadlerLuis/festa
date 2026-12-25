@@ -52,7 +52,7 @@ export function Entry({ invite, farewell, currentRoom, onStay, onEnter }) {
       <header>
         <Mark />
         <h1 className="display mt-5 text-6xl">{appName()}</h1>
-        <p className="mt-3 text-lg text-muted">Cada convidado tem um alvo e uma missão secreta. Vence quem sobrar.</p>
+        <p className="mt-3 text-lg text-muted">Cada convidado tem um alvo e uma missão secreta. A cada rodada sai no máximo 1. Vence quem sobrar.</p>
       </header>
 
       {farewell && <Banner>{farewell}</Banner>}

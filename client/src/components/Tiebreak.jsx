@@ -14,7 +14,7 @@ export function Tiebreak() {
         <span className="display tnum text-2xl text-red">{countdown(t.votingEndsAt, now)}</span>
       </div>
       <p className="mt-2 mb-4 text-sm text-muted">
-        Se sobrar mais de um vivo quando o relógio zerar, vence quem tiver mais votos.
+        As rodadas continuam. Se sobrar mais de um vivo quando este relógio zerar, vence quem tiver mais votos.
         {t.votesCast > 0 && ` Já votaram: ${t.votesCast}.`}
       </p>
       <ul className="space-y-2">

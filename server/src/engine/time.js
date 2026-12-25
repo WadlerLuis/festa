@@ -65,6 +65,51 @@ export function addAwakeTime(from, ms, settings, timeZone) {
   }
 }
 
+/** Tempo acordado entre duas datas: o que sobra depois de descontar as sonecas. */
+export function awakeBetween(from, to, settings, timeZone) {
+  const end = to.getTime();
+  if (!hasSleep(settings)) return Math.max(0, end - from.getTime());
+  const start = settings.sleepStartHour * HOUR;
+  const sleepLength = mod(settings.sleepEndHour * HOUR - start, DAY);
+  let cursor = from.getTime();
+  let awake = 0;
+  while (cursor < end) {
+    const sinceStart = mod(msOfDay(new Date(cursor), timeZone) - start, DAY);
+    const asleep = sinceStart < sleepLength;
+    const next = Math.min(end, cursor + (asleep ? sleepLength : DAY) - sinceStart);
+    if (!asleep) awake += next - cursor;
+    cursor = next;
+  }
+  return awake;
+}
+
+/**
+ * Quanto dura o relógio de uma rodada para a partida acabar perto da hora marcada.
+ *
+ * Desconta do tempo que resta as esperas que ainda virão, porque o relógio só
+ * começa na primeira missão cumprida. Quanto menos gente viva, mais essa espera
+ * demora: com metade das pessoas, leva o dobro do tempo. É refeito a cada rodada,
+ * então se corrige sozinho se o grupo for mais lento ou se alguém escapar.
+ *
+ * @param {object} p
+ * @param {number} p.left tempo acordado até a hora em que o jogo deveria acabar
+ * @param {number} p.losses quantas rodadas ainda faltam, contando com esta
+ * @param {number} p.alive quantas pessoas estão vivas
+ * @param {{waitMs: number, alive: number}[]} [p.past] a espera de cada rodada anterior
+ */
+export function roundLength({ left, losses, alive, past = [] }) {
+  // Tempo que uma pessoa sozinha leva para cumprir uma missão neste grupo.
+  const efforts = [RULES.ROUND_EFFORT_GUESS_MS, ...past.map((r) => Math.max(0, r.waitMs - RULES.ROUND_ALERT_MS) * r.alive)];
+  const effort = efforts.reduce((a, b) => a + b, 0) / efforts.length;
+  let waits = 0;
+  for (let i = 1; i < losses; i += 1) {
+    const stillAlive = 2 + (alive - 2) * (1 - i / losses);
+    waits += RULES.ROUND_ALERT_MS + effort / stillAlive;
+  }
+  const ms = (left - Math.min(waits, left * 0.6)) / losses - RULES.ROUND_CLOSING_MS;
+  return Math.max(RULES.ROUND_MIN_MS, Math.round(ms / MIN) * MIN);
+}
+
 /** Marcos da partida, calculados uma vez no início e gravados na sala. */
 export function buildSchedule(startedAt, endsAt) {
   const start = startedAt.getTime();

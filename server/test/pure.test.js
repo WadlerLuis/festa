@@ -3,7 +3,7 @@ import { ATTEMPT as S, EVENT as E, OPEN_STATES, canTransition, isOpen, nextState
 import { normalizeName, normalizeWhatsapp } from '../src/engine/normalize.js';
 import { seededRng } from '../src/engine/random.js';
 import { buildCircle, dealRoles } from '../src/engine/setup.js';
-import { addAwakeTime, buildSchedule, defaultEnd, isSleeping, phaseAt } from '../src/engine/time.js';
+import { addAwakeTime, awakeBetween, buildSchedule, defaultEnd, isSleeping, phaseAt, roundLength } from '../src/engine/time.js';
 import { missionsSeed } from '../src/data/missionsSeed.js';
 
 const TZ = 'America/Cuiaba';
@@ -88,6 +88,35 @@ describe('janela de soneca', () => {
   });
 });
 
+describe('relógio das rodadas', () => {
+  const sleep = { sleepWindowEnabled: true, sleepStartHour: 2, sleepEndHour: 8 };
+
+  it('desconta a soneca do tempo que resta', () => {
+    const from = local('2026-12-24T20:00:00');
+    expect(awakeBetween(from, local('2026-12-25T20:00:00'), sleep, TZ)).toBe(18 * HOUR);
+    expect(awakeBetween(from, local('2026-12-25T03:00:00'), sleep, TZ)).toBe(6 * HOUR);
+    expect(awakeBetween(local('2026-12-25T04:00:00'), local('2026-12-25T09:30:00'), sleep, TZ)).toBe(1.5 * HOUR);
+    expect(awakeBetween(from, local('2026-12-25T20:00:00'), { ...sleep, sleepWindowEnabled: false }, TZ)).toBe(24 * HOUR);
+    expect(awakeBetween(from, local('2026-12-24T19:00:00'), sleep, TZ)).toBe(0);
+    // É o inverso de addAwakeTime.
+    for (const ms of [30 * MIN, 5 * HOUR, 20 * HOUR]) expect(awakeBetween(from, addAwakeTime(from, ms, sleep, TZ), sleep, TZ)).toBe(ms);
+  });
+
+  it('encurta quando sobra menos tempo, mais rodadas ou mais espera, e nunca passa do mínimo', () => {
+    const normal = { left: 10 * HOUR, losses: 10, alive: 11 };
+    const base = roundLength(normal);
+    expect(base).toBeLessThan(HOUR);
+    expect(base).toBeGreaterThan(20 * MIN);
+    expect(roundLength({ ...normal, left: 5 * HOUR })).toBeLessThan(base);
+    expect(roundLength({ ...normal, losses: 20 })).toBeLessThan(base);
+    expect(roundLength({ ...normal, past: [{ waitMs: 40 * MIN, alive: 11 }] })).toBeLessThan(base);
+    expect(roundLength({ ...normal, past: [{ waitMs: 5 * MIN, alive: 11 }] })).toBeGreaterThan(base);
+    expect(roundLength({ ...normal, left: 10 * MIN })).toBe(5 * MIN);
+    // Última rodada: usa o que sobra.
+    expect(roundLength({ left: HOUR, losses: 1, alive: 2 })).toBe(56 * MIN);
+  });
+});
+
 describe('fases', () => {
   it('corta em 50% e 85%', () => {
     const start = local('2026-12-24T12:00:00');
@@ -123,6 +152,17 @@ describe('sorteios', () => {
     }
     expect(cur).toBe(ids[0]);
     expect(seen.size).toBe(n);
+  });
+
+  it.each([3, 4, 5, 9, 20])('com %i jogadores, o alvo muda a cada rodada', (n) => {
+    const ids = Array.from({ length: n }, (_, i) => `p${i}`);
+    const rng = seededRng(n);
+    let current = buildCircle(rng, ids);
+    for (let i = 0; i < 40; i += 1) {
+      const next = buildCircle(rng, ids, current);
+      expect(ids.filter((x) => next.get(x) === current.get(x))).toEqual([]);
+      current = next;
+    }
   });
 
   it.each([3, 4, 9, 22])('papéis de %i jogadores ficam balanceados', (n) => {
@@ -175,6 +215,10 @@ describe('seed de missões', () => {
     expect(count('MICRO')).toBeGreaterThanOrEqual(20);
     expect(count('HAUNTING')).toBeGreaterThanOrEqual(10);
     expect(new Set(missionsSeed.map((m) => m.text)).size).toBe(missionsSeed.length);
+    // Toda missão de eliminação tem dica, e nenhuma dica aponta para uma missão só.
+    const deadly = missionsSeed.filter((m) => !['MICRO', 'HAUNTING'].includes(m.category));
+    for (const m of deadly) expect(m.tip, m.text).toBeTruthy();
+    for (const same of Map.groupBy(deadly, (m) => m.tip).values()) expect(same.length, same[0].tip).toBeGreaterThanOrEqual(2);
     expect(missionsSeed.filter((m) => m.category === 'MICRO').every((m) => m.text.includes('{NOME}'))).toBe(true);
   });
 });

@@ -1,16 +1,18 @@
 /**
  * Avisos por WhatsApp via Evolution API: o mesmo texto para a sala inteira, com o
- * link comum da sala (ver BROADCAST em engine/messages.js).
+ * link comum da sala (ver BROADCAST em engine/messages.js). O aviso de fim de jogo
+ * leva a imagem do pódio.
  *
  * As mensagens passam por uma fila no MongoDB: o motor só enfileira, e este
  * serviço entrega em segundo plano, com novas tentativas. Um restart não perde
  * nem duplica avisos (cada um tem `dedupeKey` única).
  */
 import { nanoid } from 'nanoid';
-import { WhatsappMessage } from '../models/index.js';
+import { Player, WhatsappMessage } from '../models/index.js';
 import { BROADCAST } from '../engine/messages.js';
 import { ignoreDuplicates } from '../engine/RoomContext.js';
 import { MIN, SEC } from '../engine/constants.js';
+import { pointsOf } from '../engine/points.js';
 
 const MAX_TRIES = 5;
 const BACKOFF_MS = [10 * SEC, 30 * SEC, 90 * SEC, 5 * MIN];
@@ -25,9 +27,11 @@ class PermanentError extends Error {}
 
 export class WhatsappService {
   #draining = false;
+  // Última imagem gerada: a sala inteira recebe a mesma.
+  #podium = { roomId: null, base64: null };
 
-  constructor({ mock, apiUrl, apiKey, instance, apiVersion = '2', appBaseUrl, clock = () => new Date(), log = console }) {
-    Object.assign(this, { mock, apiUrl, apiKey, instance, apiVersion, appBaseUrl, clock, log });
+  constructor({ appName = '', mock, apiUrl, apiKey, instance, apiVersion = '2', appBaseUrl, clock = () => new Date(), log = console }) {
+    Object.assign(this, { appName, mock, apiUrl, apiKey, instance, apiVersion, appBaseUrl, clock, log });
     if (!mock && !(apiUrl && apiKey && instance)) {
       throw new Error('WHATSAPP_MOCK=false exige EVOLUTION_API_URL, EVOLUTION_API_KEY e EVOLUTION_INSTANCE.');
     }
@@ -90,7 +94,7 @@ export class WhatsappService {
         this.log.info(`\n[whatsapp:mock] → ${message.toName} (${message.to}) [${message.kind}]\n${message.body}\n`);
         message.status = 'MOCKED';
       } else {
-        await this.#send(message.to, message.body);
+        await this.#send(message);
         message.status = 'SENT';
       }
       message.sentAt = now;
@@ -105,9 +109,39 @@ export class WhatsappService {
     return message.save();
   }
 
-  async #send(number, text) {
-    const payload = this.apiVersion === '1' ? { number, textMessage: { text } } : { number, text, linkPreview: false };
-    const res = await fetch(`${this.apiUrl}/message/sendText/${encodeURIComponent(this.instance)}`, {
+  async #podiumOf(roomId) {
+    if (this.#podium.roomId === String(roomId)) return this.#podium.base64;
+    try {
+      // Carregada só aqui: um problema na biblioteca de imagem não impede o jogo de rodar.
+      const { renderPodium } = await import('./podium.js');
+      const top = await Player.find({ roomId, placement: { $gte: 1, $lte: 3 } }).sort({ placement: 1 }).lean();
+      const image = renderPodium({ appName: this.appName, podium: top.map((p) => ({ name: p.realName, points: pointsOf(p) })) });
+      this.#podium = { roomId: String(roomId), base64: image.toString('base64') };
+      return this.#podium.base64;
+    } catch (err) {
+      this.log.error('[whatsapp] não deu para gerar a imagem do pódio:', err.message);
+      return null;
+    }
+  }
+
+  async #send({ to: number, body: text, kind, roomId, tries }) {
+    const v1 = this.apiVersion === '1';
+    // Se a imagem não passar, o aviso vai só com o texto.
+    const media = kind === 'FINISHED' && tries < 2 ? await this.#podiumOf(roomId) : null;
+    if (media) {
+      const file = { mediatype: 'image', fileName: 'podio.png', caption: text, media };
+      try {
+        return await this.#post('sendMedia', v1 ? { number, mediaMessage: file } : { number, mimetype: 'image/png', ...file });
+      } catch (err) {
+        if (!(err instanceof PermanentError)) throw err;
+        this.log.warn(`[whatsapp] imagem recusada, enviando só o texto: ${err.message}`);
+      }
+    }
+    return this.#post('sendText', v1 ? { number, textMessage: { text } } : { number, text, linkPreview: false });
+  }
+
+  async #post(action, payload) {
+    const res = await fetch(`${this.apiUrl}/message/${action}/${encodeURIComponent(this.instance)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: this.apiKey },
       body: JSON.stringify(payload),

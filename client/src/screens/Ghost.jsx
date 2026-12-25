@@ -8,7 +8,7 @@ import { useGameContext } from '../lib/format.js';
 
 export function Ghost() {
   const { state, run } = useGameContext();
-  const { ghost, me } = state;
+  const { ghost, me, round } = state;
   const quit = me.status === 'ELIMINATED_WO';
   return (
     <div className="page grayscale-25">
@@ -24,18 +24,18 @@ export function Ghost() {
             <h1 className="display text-4xl text-amber">Fantasma</h1>
             <p className="mt-3 font-semibold">Seu poder: Assombrar</p>
             <p className="text-sm text-muted">
-              Atrapalhe os vivos com as assombrações abaixo. Você não tem mais papel e não entra no ranking dos ganhadores.
+              Atrapalhe os vivos com as assombrações abaixo. Você não tem mais papel e não pode mais vencer.
             </p>
           </Card>
         )}
         <Card className="text-center">
           <p className="display text-8xl">{ghost.survivors}</p>
-          <p className="text-muted">ainda vivos no círculo</p>
+          <p className="text-muted">ainda vivos no círculo, na rodada {round.number}</p>
         </Card>
         <Card>
           <h2 className="display text-3xl">Assombre a festa</h2>
           <p className="mt-2 min-h-14 text-lg leading-snug">
-            {ghost.haunting ? ghost.haunting.text : <span className="text-muted">Você não elimina mais ninguém, mas ainda pode espalhar paranoia.</span>}
+            {ghost.haunting ? ghost.haunting.text : <span className="text-muted">Você não tem mais alvo, mas ainda pode espalhar paranoia.</span>}
           </p>
           <Button variant="quiet" className="mt-4" onClick={() => run('/haunt')}>
             <Drama className="size-5" aria-hidden /> {ghost.haunting ? 'Outra assombração' : 'Gerar assombração'}

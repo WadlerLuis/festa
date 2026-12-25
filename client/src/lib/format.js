@@ -50,6 +50,15 @@ export function maskPhone(value) {
 }
 
 export const seconds = (s) => (s < 60 ? `${s} s` : `${Math.round(s / 60)} min`);
+export const livesLabel = (n) => (n === 1 ? '1 vida' : `${n} vidas`);
+export const pointsLabel = (n) => (Math.abs(n) === 1 ? `${n} ponto` : `${n} pontos`);
+/** O que acontece com quem fica por último na rodada. */
+export const exitLabel = (lives) => (lives > 1 ? 'perde uma vida' : 'sai do jogo');
+/** "45 min", "1 h" ou "1 h 20 min" */
+export function duration(ms) {
+  const min = Math.round(ms / 60_000);
+  return [min >= 60 && `${Math.floor(min / 60)} h`, (min % 60 || min < 60) && `${min % 60} min`].filter(Boolean).join(' ');
+}
 export const hour = (h) => `${pad(h)}h`;
 
 export async function copyText(text) {
@@ -87,7 +96,7 @@ export const ROLES = {
     name: 'Médico',
     power: 'Escudo',
     charges: 1,
-    text: 'Bloqueia a primeira tentativa de eliminação contra você.',
+    text: 'Na primeira vez que te pegarem, não vale: você não perde ponto, e o caçador não ganha nada.',
     how: 'O escudo funciona sozinho, você não precisa fazer nada.',
   },
   DETECTIVE: {
@@ -95,13 +104,13 @@ export const ROLES = {
     power: 'Radar',
     charges: 1,
     text: 'Revela 1 pista verdadeira sobre quem está te caçando.',
-    how: 'Use quando quiser. A pista fica guardada para você.',
+    how: 'A pista vale só para esta rodada: na próxima, seu caçador muda.',
   },
   SABOTEUR: {
     name: 'Sabotador',
-    power: 'Falso Alarme',
+    power: 'Alarme',
     charges: 2,
-    text: 'O impostor da festa: assusta quem quiser com um aviso falso de nova missão, até 2 vezes.',
-    how: 'A pessoa não tem como saber que o aviso é falso.',
+    text: 'O impostor da festa: troca de surpresa a missão de quem você escolher, até 2 vezes.',
+    how: 'O jogo também troca missões do nada, então ninguém sabe se foi você.',
   },
 };

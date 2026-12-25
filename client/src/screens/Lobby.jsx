@@ -5,7 +5,7 @@ import { Circle } from '../components/Circle.jsx';
 import { KickSheet } from '../components/Options.jsx';
 import { RoleList } from '../components/Roles.jsx';
 import { Badge, Button, Card, Select, Sheet, Toggle } from '../components/ui.jsx';
-import { copyText, endLabel, hour, seconds, toLocalInput, useGameContext, useNow } from '../lib/format.js';
+import { copyText, duration, endLabel, hour, livesLabel, toLocalInput, useGameContext, useNow } from '../lib/format.js';
 
 const options = (values, label) => values.map((value) => ({ value, label: label(value) }));
 /** Garante que o valor atual apareça mesmo se não estiver entre os sugeridos. */
@@ -13,7 +13,7 @@ const withCurrent = (values, current) => [...new Set([...values, current])].sort
 
 const HOURS = options(Array.from({ length: 24 }, (_, i) => i), hour);
 const HOUR = 3_600_000;
-const DELAYS = [5, 10, 30, 60, 120, 180, 300, 420, 600, 900, 1200, 1800, 3600];
+const FIVE_MIN = 300_000;
 const RESPONSES = [2, 5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 function Row({ label, hint, children }) {
@@ -68,6 +68,25 @@ function EndPicker({ value, onSave }) {
   );
 }
 
+/** As rodadas são calculadas pelo servidor: aqui é só a previsão com quem já entrou. */
+function Forecast() {
+  const { room } = useGameContext().state;
+  const { rounds, clockMs, tight } = room.forecast;
+  const people = Math.max(room.players.length, room.minPlayers);
+  return (
+    <div className="rounded-xl bg-raised px-4 py-3 text-sm">
+      <p className="font-medium">
+        {tight ? 'Pouco tempo para tantas rodadas' : `Previsão: ${rounds} rodadas, cada uma com cerca de ${duration(Math.round(clockMs / FIVE_MIN) * FIVE_MIN)} de relógio`}
+      </p>
+      <p className="mt-0.5 text-muted">
+        {tight
+          ? `Com ${people} pessoas, seriam ${rounds} rodadas até sobrar só uma. Diminua as vidas ou marque o fim para mais tarde. Se não der tempo, a votação decide.`
+          : `Conta feita para ${people} pessoas. O tempo se ajusta sozinho durante o jogo, para acabar perto da hora marcada.`}
+      </p>
+    </div>
+  );
+}
+
 function Settings() {
   const { state, run } = useGameContext();
   // Mostra a escolha na hora; se o servidor recusar, volta para o valor dele.
@@ -78,19 +97,15 @@ function Settings() {
     await run('/room/settings', patch, 'PATCH');
     setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => patch[k] !== v)));
   };
-  // Mexer em uma ponta do intervalo empurra a outra, em vez de dar erro.
-  const setMin = (v) => set({ eliminationDelayMinSec: v, eliminationDelayMaxSec: Math.max(v, s.eliminationDelayMaxSec) });
-  const setMax = (v) => set({ eliminationDelayMaxSec: v, eliminationDelayMinSec: Math.min(v, s.eliminationDelayMinSec) });
 
   return (
     <Card className="space-y-5">
       <h2 className="display text-2xl">Configuração</h2>
       <EndPicker value={s.endsAt} onSave={(endsAt) => set({ endsAt })} />
-      <Row label="Delay da eliminação" hint="Tempo sorteado até a vítima ser avisada.">
-        <Select value={s.eliminationDelayMinSec} onChange={setMin} options={options(withCurrent(DELAYS, s.eliminationDelayMinSec), seconds)} />
-        a
-        <Select value={s.eliminationDelayMaxSec} onChange={setMax} options={options(withCurrent(DELAYS, s.eliminationDelayMaxSec), seconds)} />
+      <Row label="Vidas por jogador" hint="A cada rodada, no máximo 1 pessoa perde uma.">
+        <Select value={s.lives} onChange={(v) => set({ lives: v })} options={options([1, 2, 3], livesLabel)} />
       </Row>
+      <Forecast />
       <Row label="Prazo para responder" hint="Vale para aceitar, contestar e provar.">
         <Select value={s.responseTimeoutMin} onChange={(v) => set({ responseTimeoutMin: v })} options={options(withCurrent(RESPONSES, s.responseTimeoutMin), (m) => `${m} min`)} />
       </Row>
@@ -116,6 +131,7 @@ function SettingsSummary() {
   const s = useGameContext().state.room.settings;
   const items = [
     ['Termina', endLabel(s.endsAt)],
+    ['Cada um começa com', livesLabel(s.lives)],
     ['Prazo para responder', `${s.responseTimeoutMin} min`],
     ['Soneca', s.sleepWindowEnabled ? `das ${s.sleepStartHour}h às ${s.sleepEndHour}h` : 'desligada'],
   ];
@@ -130,6 +146,9 @@ function SettingsSummary() {
           </div>
         ))}
       </dl>
+      <div className="mt-4">
+        <Forecast />
+      </div>
     </Card>
   );
 }
@@ -249,7 +268,7 @@ export function Lobby() {
 
       <Sheet open={starting} onClose={() => setStarting(false)} title={`Começar com ${room.players.length} pessoas?`}>
         <p className="mb-5 text-muted">
-          O jogo termina {endLabel(room.settings.endsAt)}. Depois do sorteio, ninguém novo entra e a configuração não muda mais.
+          Cada um começa com {livesLabel(room.settings.lives)}, e o jogo termina {endLabel(room.settings.endsAt)}. Depois do sorteio, ninguém novo entra e a configuração não muda mais.
         </p>
         <Button onClick={() => run('/room/start')}>Sortear alvos e começar</Button>
       </Sheet>

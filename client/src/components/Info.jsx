@@ -1,4 +1,4 @@
-import { dayAndTime, endLabel, seconds, useGameContext } from '../lib/format.js';
+import { dayAndTime, endLabel, exitLabel, livesLabel, seconds, useGameContext } from '../lib/format.js';
 import { RoleList } from './Roles.jsx';
 import { Card, cx } from './ui.jsx';
 
@@ -42,18 +42,34 @@ export function RulesPanel() {
   const { state } = useGameContext();
   const s = state.room.settings;
   const delay = [...new Set([s.eliminationDelayMinSec, s.eliminationDelayMaxSec].map(seconds))].join(' a ');
+  const exit = exitLabel(s.lives);
   const rules = [
-    ['O círculo', 'Todos caçam alguém e são caçados por alguém. Quem elimina o alvo herda o alvo dele. Vence quem sobrar.'],
-    ['Cumpriu a missão?', `Toque em "Cumpri a Missão!". O aviso só chega à vítima depois de ${delay}, para ela não desconfiar de você.`],
-    ['Foi pego?', `Você vê apenas a causa da morte. Aceite ou conteste em até ${s.responseTimeoutMin} minutos. Sem resposta, a eliminação vale.`],
-    ['Contestação', 'O caçador precisa provar com uma frase, ou recuar e ficar 30 minutos parado. Depois da prova, você aceita ou usa o seu único Juramento.'],
-    ['Juramento', 'Anula a eliminação na hora. Mas a acusação e a prova aparecem para todos no Dossiê Final.'],
-    ['Micro-missões', 'São ações bobas para confundir quem está de olho. A cada 2 cumpridas, você ganha 1 Trocar Missão.'],
-    ['Marcado', 'Na Aceleração, quem passa muito tempo sem eliminar ninguém fica Marcado, e o caçador dele ganha uma dica.'],
-    ['Avisos no WhatsApp', 'São iguais para todos e nunca dizem o que aconteceu. Chegou um? Abra o app: pode ser com você.'],
-    ['Fantasmas', 'Quem é eliminado vira fantasma: não tem mais papel, não volta ao círculo e fica fora do ranking dos ganhadores. Continua na brincadeira, assombrando os vivos.'],
+    ['O círculo', 'Todos caçam alguém e são caçados por alguém. A cada rodada, os alvos e as missões mudam. Vence quem sobrar.'],
+    [
+      'A rodada',
+      `Ela começa sem relógio. Quando alguém cumpre a primeira missão, o relógio corre para todos. Se todos cumprirem, ninguém ${exit}. Senão, quando ele zera, 1 pessoa ${exit}: a que tiver menos pontos entre as que não cumpriram. Empate se resolve por sorteio.`,
+    ],
+    ['Proteção', `Cumpriu a sua missão, com confirmação? Nesta rodada você não ${exit}, nem se te pegarem. E ainda pode cumprir outras para somar pontos.`],
+    [
+      'Quanto dura o relógio',
+      'O app calcula sozinho, para o jogo acabar perto da hora marcada. Se uma rodada demora mais, as próximas ficam mais curtas.',
+    ],
+    ['Cumpriu a missão?', `Toque em "Cumpri a Missão!" logo, porque ela pode mudar de surpresa. A pessoa só é avisada depois de ${delay}, para não desconfiar de você.`],
+    ['Foi pego?', `Você vê como foi, nunca quem foi. Aceite ou conteste em até ${s.responseTimeoutMin} minutos, ou antes, se a rodada estiver acabando. Sem resposta, vale a acusação.`],
+    [
+      'Pontos',
+      'Missão cumprida: +2. Micro-missão: +1. Ser pego antes de marcar a sua: −1. Com 2 pontos você compra uma dica do que evitar, como "Cuidado com a tecnologia", ou mais 1 Trocar Missão. Os pontos valem o jogo todo, então gastar te deixa mais perto da saída.',
+    ],
+    ['Vidas', s.lives > 1 ? `Cada um começa com ${livesLabel(s.lives)}. Quem perde todas vira fantasma.` : 'Cada um tem 1 vida só. Quem sai na rodada vira fantasma.'],
+    ['Contestação', 'O caçador precisa provar com uma frase ou recuar. Depois da prova, você aceita ou usa o seu único Juramento no jogo inteiro.'],
+    ['Juramento', 'Anula a missão na hora. Mas a acusação e a prova aparecem para todos no Dossiê Final.'],
+    ['Missão surpresa', 'De vez em quando o jogo troca a missão de alguém sem avisar antes. O Sabotador também consegue fazer isso, e não dá para saber quem foi.'],
+    ['Micro-missões', 'São ações bobas para confundir quem está de olho. Se não der para cumprir, você só deixa de ganhar o ponto.'],
+    ['Marcado', 'Na Aceleração, quem passa muito tempo sem cumprir nada fica Marcado, e o caçador dele ganha uma dica.'],
+    ['Avisos no WhatsApp', 'São iguais para todos e nunca dizem o que aconteceu com ninguém. Só no fim do jogo chega a imagem com os 3 últimos sobreviventes.'],
+    ['Fantasmas', 'Não têm mais papel, não voltam ao círculo e não podem mais vencer. Continuam na brincadeira, assombrando os vivos. No ranking do fim entram só os últimos sobreviventes.'],
     ['Fim do jogo', `Termina ${endLabel(state.room.endsAt)}, ou antes, se sobrar só um.`],
-    ['Reta final', 'Se sobrar mais de um vivo, abre a votação de desempate. Fantasmas também votam.'],
+    ['Reta final', 'Se ainda houver mais de um vivo perto do fim, abre a votação de desempate. Fantasmas também votam.'],
   ];
   rules.push([
     'Modo Discreto',

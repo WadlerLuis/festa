@@ -8,7 +8,7 @@ import { WhatsappService } from './services/whatsapp.js';
 import { createSockets } from './sockets.js';
 
 export async function startServer(config, { clock = () => new Date(), log = console } = {}) {
-  const whatsapp = new WhatsappService({ ...config.whatsapp, appBaseUrl: config.appBaseUrl, clock, log });
+  const whatsapp = new WhatsappService({ ...config.whatsapp, appName: config.appName, appBaseUrl: config.appBaseUrl, clock, log });
   await connectDb(config.mongoUri, config.mongoDbName);
   await seedMissions();
 

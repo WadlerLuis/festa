@@ -2,7 +2,7 @@
  * Projeção: transforma o estado do banco no que UM jogador pode ver.
  *
  * Tudo que chega ao navegador passa por aqui. Regras de sigilo:
- *  - a vítima recebe só a causa da morte, nunca nada sobre o caçador;
+ *  - a vítima recebe só como foi pega, nunca nada sobre o caçador;
  *  - a lista de nomes da sala é do lobby. Depois do sorteio, só vai para quem
  *    precisa escolher alguém (anfitrião e Sabotador), e sem dizer quem está vivo;
  *  - só fantasmas sabem quem são os outros fantasmas, e só o desempate mostra os
@@ -11,9 +11,10 @@
 import { createHash } from 'node:crypto';
 import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, Room, Vote } from '../models/index.js';
 import { ATTEMPT } from './attemptMachine.js';
-import { PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
+import { MIN, PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
 import { buildDossier } from './dossier.js';
-import { isSleeping } from './time.js';
+import { pointsOf } from './points.js';
+import { awakeBetween, isSleeping, roundLength } from './time.js';
 
 const id = (x) => (x ? String(x._id ?? x) : null);
 // O id interno de um aviso diz de onde ele veio (micro-missão ou falso alarme).
@@ -55,6 +56,35 @@ function screenFor(room, me, asVictim, asHunter) {
   return 'DASHBOARD';
 }
 
+/**
+ * A rodada para um jogador. A hora do relógio só aparece depois que ele começa:
+ * antes, contaria que alguém acabou de marcar uma missão.
+ */
+function roundFor(room, players, me, now) {
+  const exposed = players.filter((p) => p.status === ALIVE && p.safeRound !== room.round);
+  const over = Boolean(room.roundClockOn && room.roundEndsAt <= now);
+  const atRisk = room.roundClockOn && exposed.includes(me);
+  return {
+    number: room.round,
+    startedAt: room.roundStartedAt,
+    clockAt: room.roundClockOn ? room.roundClockAt : null,
+    endsAt: room.roundClockOn ? room.roundEndsAt : null,
+    over,
+    safe: me.status === ALIVE && me.safeRound === room.round,
+    // Ninguém exposto tem menos pontos: se acabasse agora, poderia ser esta pessoa.
+    lowest: Boolean(atRisk) && exposed.every((p) => pointsOf(p) >= pointsOf(me)),
+  };
+}
+
+/** No lobby: quantas rodadas cabem e de quanto tempo, com quem já entrou. */
+function forecast(room, count, now) {
+  const { settings } = room;
+  const people = Math.max(count, RULES.MIN_PLAYERS);
+  const rounds = (people - 1) * settings.lives;
+  const awake = Math.max(0, awakeBetween(now, settings.endsAt, settings, room.timezone) - RULES.TIEBREAK_BEFORE_END_MS);
+  return { rounds, clockMs: roundLength({ left: awake, losses: rounds, alive: people }), tight: awake / rounds < 30 * MIN };
+}
+
 export function projectFor(snapshot, playerId, { appName }) {
   const { room, players, now } = snapshot;
   const me = players.find((p) => id(p) === id(playerId));
@@ -91,6 +121,7 @@ export function projectFor(snapshot, playerId, { appName }) {
       nextRolesAt: (alive && room.nextRolesAt) || null,
       sleeping: active && isSleeping(now, room.settings, room.timezone),
       minPlayers: RULES.MIN_PLAYERS,
+      forecast: room.status === ROOM_STATUS.LOBBY ? forecast(room, players.length, now) : null,
       players: people.map((p) => ({ id: id(p), name: p.realName, isHost: id(p) === id(room.hostPlayerId), isMe: p === me })),
     },
     me: {
@@ -103,18 +134,21 @@ export function projectFor(snapshot, playerId, { appName }) {
       roleSince: alive ? me.roleSince : null,
       abilityCharges: alive ? me.abilityCharges : 0,
       swapCharges: me.swapCharges + (alive && me.role === ROLE.SURVIVOR ? me.abilityCharges : 0),
+      livesLeft: alive ? me.livesLeft : 0,
       oathsRemaining: me.oathsRemaining,
       kills: me.kills,
       marked: Boolean(me.markedAt),
       cooldownUntil: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownUntil : null,
       cooldownReason: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownReason : null,
-      microDone: me.microDone,
-      microPerSwap: RULES.MICRO_PER_SWAP,
+      points: pointsOf(me),
+      rewardCost: RULES.REWARD_COST,
       hints: me.hints.map(({ id: hintId, kind, title, text, at }) => ({ id: hintId, kind, title, text, at })).reverse(),
     },
     notices: me.notices.map((n) => ({ id: opaque(n.id), kind: n.kind, title: n.title, text: n.text, at: n.at })),
     log: snapshot.events.map((e) => ({ id: id(e), type: e.type, text: e.text, at: e.at })),
   };
+
+  if (active) view.round = roundFor(room, players, me, now);
 
   if (alive) {
     view.target = target && {

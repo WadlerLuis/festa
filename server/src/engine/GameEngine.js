@@ -22,11 +22,12 @@ import {
 import { GameError } from './errors.js';
 import { LOG, MSG, NEW_MISSION } from './messages.js';
 import { KeyedMutex } from './mutex.js';
+import { pointsOf } from './points.js';
 import { fold, normalizeName, normalizeWhatsapp } from './normalize.js';
 import { between, cryptoRng, pick } from './random.js';
 import { RoomContext, id } from './RoomContext.js';
 import { buildCircle, dealRoles } from './setup.js';
-import { addAwakeTime, buildSchedule, defaultEnd, isSleeping, phaseAt } from './time.js';
+import { addAwakeTime, awakeBetween, buildSchedule, defaultEnd, isSleeping, phaseAt, roundLength } from './time.js';
 
 const newRoomCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 5);
 const newToken = () => nanoid(32);
@@ -34,10 +35,14 @@ const { ALIVE, GHOST, ELIMINATED_WO } = PLAYER_STATUS;
 
 const plus = (date, ms) => new Date(date.getTime() + ms);
 const earliest = (a, b) => (a && a < b ? a : b);
+const latest = (a, b) => (a && a > b ? a : b);
+// Num aviso que ainda não saiu, o texto mais importante e mais novo fica.
+const BROADCAST_RANK = { NEWS: 0, ROLES: 1, CLOCK: 2, ROUND: 2 };
 
 export class GameEngine {
   #mutex = new KeyedMutex();
   #missions = new Map();
+  #tips = new Map();
 
   /**
    * @param {object} deps
@@ -58,6 +63,7 @@ export class GameEngine {
   async loadMissions() {
     const all = await Mission.find({ active: true }).sort({ key: 1 }).lean();
     this.#missions = Map.groupBy(all, (m) => m.category);
+    this.#tips = new Map(all.map((m) => [m.key, m.tip]));
     for (const category of Object.values(MISSION_CATEGORY)) {
       if (!this.#missions.get(category)?.length) throw new Error(`Sem missões na categoria ${category}`);
     }
@@ -203,18 +209,17 @@ export class GameEngine {
         nextMicroAt: plus(now, between(this.rng, 2 * MIN, 8 * MIN)),
       });
       room.nextRolesAt = this.#nextRolesAt(ctx);
-      const ids = ctx.players.map(id);
-      const circle = buildCircle(this.rng, ids);
-      const roles = dealRoles(this.rng, ids);
+      room.nextSurpriseAt = this.#nextSurpriseAt(ctx);
+      const roles = dealRoles(this.rng, ctx.players.map(id));
       for (const p of ctx.players) {
         p.status = ALIVE;
         this.#giveRole(ctx, p, roles.get(id(p)));
         p.swapCharges = 0;
+        p.livesLeft = room.settings.lives;
         p.oathsRemaining = RULES.OATHS_PER_PLAYER;
-        p.targetId = circle.get(id(p));
-        this.#assignMission(ctx, p);
         ctx.notify(p, `start:${id(room)}`, MSG.gameStarted());
       }
+      this.#startRound(ctx);
       room.status = ROOM_STATUS.ACTIVE;
       this.#broadcastNow(ctx, 'STARTED');
       ctx.log('STARTED', 'started', LOG.started(ctx.players.length));
@@ -235,14 +240,17 @@ export class GameEngine {
     player.abilityCharges = RULES.ABILITY_CHARGES[role];
   }
 
-  /** Nunca cai na soneca. Na reta final, cada um fica com o papel que tem. */
-  #nextRolesAt(ctx) {
-    const { room, now } = ctx;
-    const interval = Math.min(
+  #rolesIntervalMs({ room }) {
+    return Math.min(
       RULES.ROLES_INTERVAL_MAX_MS,
       Math.max(RULES.ROLES_INTERVAL_MIN_MS, (room.endsAt - room.startedAt) * RULES.ROLES_INTERVAL_FRACTION),
     );
-    const next = addAwakeTime(plus(now, interval), 0, room.settings, room.timezone);
+  }
+
+  /** Nunca cai na soneca. Na reta final, cada um fica com o papel que tem. */
+  #nextRolesAt(ctx) {
+    const { room, now } = ctx;
+    const next = addAwakeTime(plus(now, this.#rolesIntervalMs(ctx)), 0, room.settings, room.timezone);
     return next < room.tiebreakAt ? next : undefined;
   }
 
@@ -270,20 +278,16 @@ export class GameEngine {
 
   /**
    * Pede um aviso geral. Ele sai no próximo tick, ou mais tarde para respeitar o
-   * intervalo mínimo e a soneca. Vários pedidos próximos viram um aviso só, e a
-   * troca de papéis, que é pública, tem preferência no texto.
+   * intervalo mínimo e a soneca. Vários pedidos próximos viram um aviso só. Com
+   * `deadlineAt`, sai no máximo na metade do prazo que alguém tem para agir.
    */
-  #requestBroadcast(ctx, kind = 'NEWS') {
+  #requestBroadcast(ctx, kind = 'NEWS', deadlineAt = null) {
     const { room, now } = ctx;
-    if (!room.broadcastKind || kind === 'ROLES') room.broadcastKind = kind;
-    if (room.broadcastDueAt) return;
-    const interval = Math.min(
-      RULES.BROADCAST_INTERVAL_MS,
-      (room.tiebreakActive ? RULES.TIEBREAK_RESPONSE_MS : room.settings.responseTimeoutMin * MIN) / 2,
-    );
-    const earliestAt = room.lastBroadcastAt ? plus(room.lastBroadcastAt, interval) : now;
-    const at = earliestAt > now ? earliestAt : now;
-    room.broadcastDueAt = room.tiebreakActive ? at : addAwakeTime(at, 0, room.settings, room.timezone);
+    if (!room.broadcastKind || BROADCAST_RANK[kind] >= BROADCAST_RANK[room.broadcastKind]) room.broadcastKind = kind;
+    let at = latest(room.lastBroadcastAt && plus(room.lastBroadcastAt, RULES.BROADCAST_INTERVAL_MS), now);
+    if (deadlineAt) at = earliest(at, plus(now, Math.max(0, deadlineAt - now) / 2));
+    if (!room.tiebreakActive) at = addAwakeTime(at, 0, room.settings, room.timezone);
+    room.broadcastDueAt = earliest(room.broadcastDueAt, at);
   }
 
   #broadcastNow(ctx, kind, key = kind) {
@@ -298,6 +302,103 @@ export class GameEngine {
     if (broadcastDueAt && broadcastDueAt <= ctx.now) {
       this.#broadcastNow(ctx, broadcastKind, `${broadcastKind}:${broadcastDueAt.getTime()}`);
     }
+  }
+
+  /* ============================================================== Rodadas */
+
+  /** Rodada nova: alvo novo e missão nova para todos, e nenhum relógio correndo. */
+  #startRound(ctx) {
+    const { room, now } = ctx;
+    const alive = ctx.alive();
+    const circle = buildCircle(this.rng, alive.map(id), new Map(alive.map((p) => [id(p), id(p.targetId)])));
+    Object.assign(room, {
+      round: room.round + 1,
+      roundStartedAt: now,
+      roundClockAt: undefined,
+      roundEndsAt: undefined,
+      roundClockOn: false,
+    });
+    for (const p of alive) {
+      p.targetId = circle.get(id(p));
+      p.cooldownUntil = undefined;
+      p.cooldownReason = undefined;
+      this.#assignMission(ctx, p);
+    }
+  }
+
+  #roundOver({ room, now }) {
+    return Boolean(room.roundEndsAt) && room.roundEndsAt <= now;
+  }
+
+  /** Quanto dura o relógio desta rodada (ver roundLength). */
+  #roundMs(ctx, clockAt) {
+    const { room } = ctx;
+    const lives = ctx.alive().map((p) => p.livesLeft);
+    const losses = Math.max(1, lives.reduce((a, b) => a + b, 0) - Math.max(...lives));
+    // O alvo é sobrar só um antes de precisar de votação.
+    const goal = plus(clockAt, 20 * MIN) < room.tiebreakAt ? room.tiebreakAt : room.votingEndsAt;
+    const left = room.tiebreakActive ? goal - clockAt : awakeBetween(clockAt, goal, room.settings, room.timezone);
+    return roundLength({ left, losses, alive: lives.length, past: room.rounds });
+  }
+
+  /**
+   * O relógio nasce com a primeira missão marcada na rodada, mas só começa junto
+   * com o aviso à vítima. Se começasse na hora da marcação, todos saberiam o
+   * minuto exato da cena, e o atraso secreto não serviria para nada.
+   */
+  #updateClock(ctx) {
+    const { room, now } = ctx;
+    if (room.roundClockOn) return;
+    const [first] = ctx.attempts.filter((a) => a.round === room.round).map((a) => a.triggerAt).sort((a, b) => a - b);
+    if (first && (!room.roundClockAt || first < room.roundClockAt)) {
+      const ms = this.#roundMs(ctx, first);
+      room.roundClockAt = first;
+      room.roundEndsAt = room.tiebreakActive ? plus(first, ms) : addAwakeTime(first, ms, room.settings, room.timezone);
+    }
+    if (!room.roundClockAt || room.roundClockAt > now) return;
+    room.roundClockOn = true;
+    for (const p of ctx.alive()) ctx.notify(p, `clock:${room.round}`, MSG.clockStarted());
+    ctx.log('CLOCK', `clock:${room.round}`, LOG.clock(room.round));
+    this.#requestBroadcast(ctx, 'CLOCK', plus(now, (room.roundEndsAt - room.roundClockAt) / 2));
+  }
+
+  /**
+   * Fecha a rodada quando o relógio zera e não há acusação em aberto, ou antes, se
+   * todos já cumpriram. No máximo uma pessoa perde uma vida: a de menos pontos
+   * entre as que não cumpriram a missão. Empate se resolve por sorteio.
+   */
+  async #closeRound(ctx) {
+    const { room, now } = ctx;
+    if (ctx.attempts.some((a) => a.open)) return;
+    const exposed = ctx.alive().filter((p) => p.safeRound !== room.round);
+    if (!this.#roundOver(ctx) && exposed.length) return;
+
+    // Se o servidor caiu depois de gravar quem perdeu, é essa pessoa, e mais ninguém.
+    let loser = ctx.players.find((p) => p.lostRounds.includes(room.round));
+    if (!loser && exposed.length) {
+      const lowest = Math.min(...exposed.map(pointsOf));
+      loser = pick(this.rng, exposed.filter((p) => pointsOf(p) === lowest));
+      loser.lostRounds.push(room.round);
+      loser.livesLeft = Math.max(0, room.settings.lives - loser.lostRounds.length);
+      if (!loser.livesLeft) this.#markEliminated(loser, GHOST, ELIMINATION_REASON.ROUND, now);
+      ctx.notify(loser, `lost:${room.round}`, loser.livesLeft ? MSG.lifeLost(loser.livesLeft) : MSG.eliminated());
+    }
+    const ended = room.round;
+    const outcome = !loser ? 'NONE' : loser.status === ALIVE ? 'LIFE' : 'OUT';
+    room.rounds.push({
+      number: ended,
+      endedAt: now,
+      waitMs: awakeBetween(room.roundStartedAt, room.roundClockAt ?? now, room.settings, room.timezone),
+      alive: ctx.alive().length + (outcome === 'OUT' ? 1 : 0),
+      loserId: loser?._id,
+      out: outcome === 'OUT',
+    });
+    ctx.log('ROUND', `round:${ended}`, LOG.roundEnded(ended, outcome));
+    await this.#checkVictory(ctx);
+    if (room.status !== ROOM_STATUS.ACTIVE) return;
+    this.#startRound(ctx);
+    for (const p of ctx.alive()) ctx.notify(p, `round:${room.round}`, MSG.roundStarted(room.round, outcome));
+    this.#requestBroadcast(ctx, 'ROUND');
   }
 
   /* ============================================================== Missões */
@@ -320,6 +421,34 @@ export class GameEngine {
     player.mission = this.#draw(ctx, player, ctx.room.phase, player.missionHistory, inUse);
     player.missionHistory.push(player.mission.key);
     player.missionDueAt = undefined;
+  }
+
+  /* As surpresas e o Alarme do Sabotador passam os dois por aqui: para quem
+   * recebe, não há como saber se foi o jogo ou uma pessoa. Por isso nenhum dos
+   * dois gera aviso por WhatsApp. */
+  #canShake(ctx, player) {
+    return player.status === ALIVE && Boolean(player.mission) && !ctx.attemptByHunter(player) && !this.#roundOver(ctx);
+  }
+
+  #shakeMission(ctx, player) {
+    this.#assignMission(ctx, player);
+    ctx.notify(player, `mission:${id(player)}:${player.missionHistory.length}`, NEW_MISSION);
+  }
+
+  #nextSurpriseAt(ctx) {
+    const { room, now } = ctx;
+    const people = Math.max(1, ctx.alive().length * RULES.SURPRISES_PER_PLAYER);
+    const base = Math.max(RULES.SURPRISE_INTERVAL_MIN_MS, this.#rolesIntervalMs(ctx) / people);
+    return addAwakeTime(now, between(this.rng, Math.round(base * 0.5), Math.round(base * 1.5)), room.settings, room.timezone);
+  }
+
+  /** De tempos em tempos, o jogo troca a missão de alguém sem aviso prévio. */
+  #surprise(ctx) {
+    const { room, now } = ctx;
+    if (!room.nextSurpriseAt || room.nextSurpriseAt > now) return;
+    room.nextSurpriseAt = this.#nextSurpriseAt(ctx);
+    const candidates = ctx.alive().filter((p) => this.#canShake(ctx, p));
+    if (candidates.length) this.#shakeMission(ctx, pick(this.rng, candidates));
   }
 
   /* ============================================ Tentativas de eliminação */
@@ -355,35 +484,36 @@ export class GameEngine {
     switch (attempt.state) {
       case ATTEMPT.AWAITING_VICTIM_RESPONSE:
         ctx.notify(victim, key, MSG.victimAlert(attempt.missionText));
-        this.#requestBroadcast(ctx);
+        this.#requestBroadcast(ctx, 'NEWS', attempt.deadlineAt);
         break;
 
       case ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF:
         ctx.notify(hunter, key, MSG.proofRequested());
-        this.#requestBroadcast(ctx);
+        this.#requestBroadcast(ctx, 'NEWS', attempt.deadlineAt);
         ctx.log('CONTESTED', key, LOG.contested());
         break;
 
       case ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT:
         ctx.notify(victim, key, MSG.verdictRequested());
-        this.#requestBroadcast(ctx);
+        this.#requestBroadcast(ctx, 'NEWS', attempt.deadlineAt);
         break;
 
       case ATTEMPT.CONFIRMED: {
-        if (victim.status === ALIVE) {
-          this.#markEliminated(victim, GHOST, ELIMINATION_REASON.MISSION, resolvedAt);
-          victim.eliminatedBy = hunter._id;
-        }
-        hunter.kills = await EliminationAttempt.countDocuments({ hunterId: hunter._id, state: ATTEMPT.CONFIRMED });
+        const before = { victim: victim.caught, hunter: hunter.caught };
+        await this.#recount(ctx, victim);
+        await this.#recount(ctx, hunter);
+        hunter.safeRound = Math.max(hunter.safeRound, attempt.round);
         hunter.lastKillAt = resolvedAt;
         hunter.markedAt = undefined;
         hunter.markHintUsed = false;
         this.#setCooldown(ctx, hunter, RULES.KILL_COOLDOWN_MS[ctx.room.phase], 'KILL', resolvedAt);
+        // O alvo é o mesmo até o fim da rodada, mas já viu esta missão: o caçador recebe outra.
+        if (!this.#roundOver(ctx) && hunter.mission?.assignedAt < resolvedAt) this.#assignMission(ctx, hunter);
         const byTimeout = attempt.history.at(-1)?.event === EVENT.VICTIM_TIMEOUT;
-        ctx.notify(victim, key, MSG.eliminated(byTimeout));
-        ctx.log('KILLED', key, LOG.killed());
-        await this.#voidAttemptsOf(ctx, victim);
-        this.#relink(ctx);
+        const safe = victim.safeRound === attempt.round;
+        ctx.notify(victim, key, MSG.caught({ lostPoint: victim.caught > before.victim, safe, byTimeout }));
+        ctx.notify(hunter, `${key}:hunter`, MSG.missionDone(hunter.caught < before.hunter));
+        ctx.log('DONE', key, LOG.missionDone());
         break;
       }
 
@@ -440,8 +570,30 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Missões cumpridas e vezes em que foi pego. Contar no banco, em vez de somar, é
+   * o que deixa o efeito idempotente. Quem marcou a própria missão antes de ser
+   * marcado não perde ponto, mesmo que a confirmação dele chegue depois.
+   */
+  async #recount(ctx, player) {
+    const confirmed = await EliminationAttempt.find({
+      roomId: ctx.room._id,
+      state: ATTEMPT.CONFIRMED,
+      $or: [{ hunterId: player._id }, { victimId: player._id }],
+    })
+      .select('hunterId victimId round claimedAt')
+      .lean();
+    const done = confirmed.filter((a) => id(a.hunterId) === id(player));
+    const wasFaster = (hit) => done.some((d) => d.round === hit.round && d.claimedAt <= hit.claimedAt);
+    player.kills = done.length;
+    player.caught = confirmed.filter((a) => id(a.victimId) === id(player) && !wasFaster(a)).length;
+  }
+
   #setCooldown(ctx, player, ms, reason, from = ctx.now) {
-    const effective = ctx.room.tiebreakActive ? Math.min(ms, RULES.TIEBREAK_COOLDOWN_CAP_MS) : ms;
+    const { tiebreakActive, roundClockAt, roundEndsAt } = ctx.room;
+    const limits = [ms, (roundEndsAt - roundClockAt) * RULES.COOLDOWN_ROUND_FRACTION];
+    if (tiebreakActive) limits.push(RULES.TIEBREAK_COOLDOWN_CAP_MS);
+    const effective = Math.min(...limits.filter((x) => !Number.isNaN(x)));
     if (effective <= 0) return;
     player.cooldownUntil = plus(from, effective);
     player.cooldownReason = reason;
@@ -476,8 +628,8 @@ export class GameEngine {
 
   /**
    * Refecha o círculo: quem caça alguém fora do jogo herda o próximo vivo da
-   * corrente. Derivar do estado (em vez de editar ponteiros na hora) faz a
-   * herança funcionar igual para morte, W.O. e recuperação de queda.
+   * corrente. No meio de uma rodada, só o W.O. tira alguém. Derivar do estado (em
+   * vez de editar ponteiros na hora) também resolve a recuperação de uma queda.
    */
   #relink(ctx) {
     const alive = ctx.alive();
@@ -489,29 +641,27 @@ export class GameEngine {
       if (!next || next === lost || next === p) continue;
       p.targetId = next._id;
       this.#assignMission(ctx, p);
-      const byKill = id(lost.eliminatedBy) === id(p);
-      ctx.notify(p, `target:${id(p)}:${id(next)}`, byKill ? MSG.newTargetByKill() : MSG.newTargetByWO());
+      ctx.notify(p, `target:${id(p)}:${id(next)}`, MSG.newTargetByWO());
       this.#requestBroadcast(ctx);
     }
   }
 
+  /** Tempo sorteado entre a marcação e o aviso à vítima. Igual em todas as fases. */
   #delayMs(ctx) {
-    const { settings, phase, tiebreakActive } = ctx.room;
-    let min = settings.eliminationDelayMinSec;
-    let max = settings.eliminationDelayMaxSec;
-    if (phase === PHASE.SUDDEN_DEATH) {
-      const [lo, hi] = tiebreakActive ? RULES.TIEBREAK_DELAY_SEC : RULES.SUDDEN_DEATH_DELAY_SEC;
-      min = Math.min(min, lo);
-      max = Math.min(max, hi);
-    }
-    return between(this.rng, min * SEC, max * SEC);
+    const { eliminationDelayMinSec, eliminationDelayMaxSec } = ctx.room.settings;
+    return between(this.rng, eliminationDelayMinSec * SEC, eliminationDelayMaxSec * SEC);
   }
 
-  /** Prazo de resposta já descontando a soneca. No desempate, curto e corrido. */
+  /**
+   * Prazo de resposta já descontando a soneca. No desempate, curto e corrido. Ele
+   * não passa do fim da rodada: depois do relógio, a sala inteira está esperando,
+   * então cada um tem só alguns minutos.
+   */
   #responseDeadline(ctx) {
     const { room, now } = ctx;
     if (room.tiebreakActive) return plus(now, RULES.TIEBREAK_RESPONSE_MS);
-    return addAwakeTime(now, room.settings.responseTimeoutMin * MIN, room.settings, room.timezone);
+    const awake = (ms) => addAwakeTime(now, ms, room.settings, room.timezone);
+    return earliest(awake(room.settings.responseTimeoutMin * MIN), latest(room.roundEndsAt, awake(RULES.ROUND_CLOSING_RESPONSE_MS)));
   }
 
   #requireAlive(ctx, me) {
@@ -527,7 +677,8 @@ export class GameEngine {
       if ([ATTEMPT.AWAITING_VICTIM_RESPONSE, ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT].includes(against?.state)) {
         throw new GameError('ANSWER_FIRST', 'Responda primeiro à acusação contra você.');
       }
-      if (ctx.attemptByHunter(me)) throw new GameError('ATTEMPT_OPEN', 'Você já tem uma eliminação em andamento.');
+      if (ctx.attemptByHunter(me)) throw new GameError('ATTEMPT_OPEN', 'Você já marcou uma missão. Espere a resposta.');
+      if (this.#roundOver(ctx)) throw new GameError('ROUND_OVER', 'O tempo da rodada acabou. A próxima já vai começar.');
       if (me.cooldownUntil && me.cooldownUntil > ctx.now) {
         throw new GameError('COOLDOWN', 'Você ainda está em cooldown.');
       }
@@ -536,6 +687,8 @@ export class GameEngine {
         roomId: ctx.room._id,
         hunterId: me._id,
         victimId: me.targetId,
+        round: ctx.room.round,
+        claimedAt: ctx.now,
         missionKey: me.mission.key,
         missionText: me.mission.text,
         state: ATTEMPT.PENDING_DELAY,
@@ -544,6 +697,7 @@ export class GameEngine {
         history: [{ state: ATTEMPT.PENDING_DELAY, event: 'CLAIM', at: ctx.now }],
       });
       ctx.replaceAttempt(attempt);
+      this.#updateClock(ctx);
     });
   }
 
@@ -564,7 +718,6 @@ export class GameEngine {
           deadlineAt: this.#responseDeadline(ctx),
         });
       } else throw new GameError('INVALID_ACTION', 'Ação inválida.', 400);
-      await this.#checkVictory(ctx);
     });
   }
 
@@ -607,7 +760,6 @@ export class GameEngine {
         if (me.oathsRemaining <= 0) throw new GameError('NO_OATHS', 'Você já usou o seu Juramento.');
         await this.#transition(ctx, attempt, EVENT.VICTIM_OATH);
       } else throw new GameError('INVALID_ACTION', 'Ação inválida.', 400);
-      await this.#checkVictory(ctx);
     });
   }
 
@@ -616,7 +768,7 @@ export class GameEngine {
   async swapMission(playerId) {
     return this.#asPlayer(playerId, (ctx, me) => {
       this.#requireAlive(ctx, me);
-      if (ctx.attemptByHunter(me)) throw new GameError('ATTEMPT_OPEN', 'Espere a eliminação em andamento terminar.');
+      if (ctx.attemptByHunter(me)) throw new GameError('ATTEMPT_OPEN', 'Espere a resposta da missão que você marcou.');
       if (!me.mission) throw new GameError('NO_MISSION', 'Você está sem missão no momento.');
       if (!me.mission.freeSwap) {
         // Primeiro as do Sobrevivente, que se perdem quando o papel muda.
@@ -648,10 +800,10 @@ export class GameEngine {
       if (!hunter) throw new GameError('NO_HUNTER', 'Ninguém está te caçando agora.');
       me.abilityCharges -= 1;
       const clue = pick(this.rng, [
-        `O nome do seu caçador começa com a letra "${hunter.realName[0].toUpperCase()}".`,
-        hunter.kills === 1
-          ? 'Seu caçador já eliminou 1 pessoa.'
-          : `Seu caçador ${hunter.kills ? `já eliminou ${hunter.kills} pessoas` : 'ainda não eliminou ninguém'}.`,
+        `Nesta rodada, o nome do seu caçador começa com a letra "${hunter.realName[0].toUpperCase()}".`,
+        hunter.kills
+          ? `Seu caçador desta rodada já cumpriu ${hunter.kills === 1 ? '1 missão' : `${hunter.kills} missões`}.`
+          : 'Seu caçador desta rodada ainda não cumpriu nenhuma missão.',
       ]);
       return this.#addHint(ctx, me, 'RADAR', 'Radar', clue);
     });
@@ -670,19 +822,19 @@ export class GameEngine {
       const clue = pick(this.rng, [
         `Até a próxima troca de papéis, seu alvo é ${roleName}${shield}.`,
         target.oathsRemaining > 0 ? 'Seu alvo ainda tem um Juramento guardado.' : 'Seu alvo já gastou o Juramento.',
-        `Seu alvo está caçando alguém com a letra "${next.realName[0].toUpperCase()}".`,
+        `Nesta rodada, seu alvo caça alguém com a letra "${next.realName[0].toUpperCase()}".`,
       ]);
       return this.#addHint(ctx, me, 'MARK', `Dica sobre ${target.realName}`, clue);
     });
   }
 
   /**
-   * Sabotador: dispara no app um aviso idêntico ao de uma micro-missão real, e
-   * pede um aviso geral por WhatsApp, que assusta a sala inteira. Se o
-   * escolhido já for fantasma, a carga é gasta do mesmo jeito: recusar
-   * entregaria quem já morreu.
+   * Alarme do Sabotador: troca a missão do escolhido, com o mesmo aviso, só no app,
+   * de quando o próprio jogo troca de surpresa. Se não houver o que trocar (é
+   * fantasma ou já marcou a missão), a carga é gasta do mesmo jeito: recusar
+   * contaria ao Sabotador a situação da pessoa.
    */
-  async falseAlarm(playerId, targetPlayerId) {
+  async alarm(playerId, targetPlayerId) {
     return this.#asPlayer(playerId, (ctx, me) => {
       this.#requireAlive(ctx, me);
       this.#requireAbility(me, ROLE.SABOTEUR);
@@ -691,8 +843,7 @@ export class GameEngine {
         throw new GameError('INVALID_TARGET', 'Escolha outro jogador.', 400);
       }
       me.abilityCharges -= 1;
-      ctx.notify(target, `alarm:${nanoid(10)}`, NEW_MISSION);
-      this.#requestBroadcast(ctx);
+      if (this.#canShake(ctx, target)) this.#shakeMission(ctx, target);
     });
   }
 
@@ -734,10 +885,33 @@ export class GameEngine {
       );
       if (!micro) throw new GameError('NO_MICRO', 'Essa micro-missão já expirou.');
       me.microDone += 1;
-      const earned = me.microDone % RULES.MICRO_PER_SWAP === 0;
-      if (earned) me.swapCharges += 1;
-      return { earnedSwap: earned };
+      return { points: pointsOf(me) };
     });
+  }
+
+  /** Troca pontos por uma recompensa: TIP (dica do que evitar) ou SWAP (troca de missão). */
+  async redeem(playerId, reward) {
+    return this.#asPlayer(playerId, (ctx, me) => {
+      this.#requireAlive(ctx, me);
+      if (!Object.hasOwn(RULES.REWARD_COST, String(reward))) throw new GameError('INVALID_ACTION', 'Ação inválida.', 400);
+      const cost = RULES.REWARD_COST[reward];
+      if (pointsOf(me) < cost) throw new GameError('NO_POINTS', `Você precisa de ${cost} pontos.`);
+      // Sem dica para dar, #giveTip recusa antes de qualquer ponto ser gasto.
+      const result = reward === 'TIP' ? this.#giveTip(ctx, me) : { swapCharges: (me.swapCharges += 1) };
+      me.pointsSpent += cost;
+      return result;
+    });
+  }
+
+  /** O tema da missão que o caçador tem agora. Não diz a missão nem nada sobre ele. */
+  #giveTip(ctx, me) {
+    const hunter = ctx.hunterOf(me);
+    const tip = this.#tips.get(hunter?.mission?.key);
+    if (!tip) throw new GameError('NO_TIP', 'Não há dica disponível agora. Seus pontos continuam guardados.');
+    const about = `${id(hunter)}:${hunter.mission.key}:${hunter.mission.assignedAt.getTime()}`;
+    if (me.lastTipAbout === about) throw new GameError('TIP_STILL_VALID', 'Sua última dica ainda vale. Guarde os pontos.');
+    me.lastTipAbout = about;
+    return this.#addHint(ctx, me, 'TIP', 'Dica do que evitar', tip);
   }
 
   async haunt(playerId) {
@@ -802,7 +976,7 @@ export class GameEngine {
     });
   }
 
-  /** Votos, depois eliminações, depois Juramento guardado, depois ordem de entrada. */
+  /** Votos, depois pontos, vidas restantes, missões cumpridas e ordem de entrada. */
   async #finishByVote(ctx) {
     const votes = await Vote.find({ roomId: ctx.room._id }).lean();
     const tally = new Map();
@@ -810,8 +984,9 @@ export class GameEngine {
     const ranking = ctx.alive().sort(
       (a, b) =>
         (tally.get(id(b)) ?? 0) - (tally.get(id(a)) ?? 0) ||
+        pointsOf(b) - pointsOf(a) ||
+        b.livesLeft - a.livesLeft ||
         b.kills - a.kills ||
-        b.oathsRemaining - a.oathsRemaining ||
         (id(a) < id(b) ? -1 : 1),
     );
     const [winner, ...others] = ranking;
@@ -837,14 +1012,15 @@ export class GameEngine {
     for (const attempt of ctx.attempts.filter((a) => a.open)) await this.#transition(ctx, attempt, EVENT.VOID);
     await MicroMission.updateMany({ roomId: room._id, status: 'ACTIVE' }, { $set: { status: 'EXPIRED' } });
 
-    // Só entra no ranking quem chegou vivo ao fim, na ordem da votação.
-    winner.placement = 1;
-    ctx.players
-      .filter((p) => p.eliminationReason === ELIMINATION_REASON.TIEBREAK)
-      .sort((a, b) => b.eliminatedAt - a.eliminatedAt)
-      .forEach((p, i) => {
-        p.placement = i + 2;
-      });
+    // Quem chegou vivo ao fim, na ordem da votação. Se foram menos de 3, os últimos
+    // a cair completam o pódio: ele é dos 3 últimos sobreviventes.
+    const leftBy = (reason) =>
+      ctx.players.filter((p) => p.eliminationReason === reason).sort((a, b) => b.eliminatedAt - a.eliminatedAt);
+    const survivors = leftBy(ELIMINATION_REASON.TIEBREAK);
+    const fallen = leftBy(ELIMINATION_REASON.ROUND).slice(0, Math.max(0, 2 - survivors.length));
+    [winner, ...survivors, ...fallen].forEach((p, i) => {
+      p.placement = i + 1;
+    });
     ctx.log('FINISHED', 'finished', LOG.finished(winner.realName));
     for (const p of ctx.players) ctx.notify(p, `finished:${id(room)}`, MSG.gameOver(winner.realName));
     this.#broadcastNow(ctx, 'FINISHED');
@@ -873,8 +1049,11 @@ export class GameEngine {
       await this.#openTiebreak(ctx);
       this.#rotateRoles(ctx);
 
-      // 3. Prazos das tentativas, do mais antigo para o mais novo.
+      // 3. Relógio da rodada, prazos das tentativas (do mais antigo para o mais novo)
+      // e, se for a hora, o fim da rodada.
+      this.#updateClock(ctx);
       await this.#processDueAttempts(ctx);
+      await this.#closeRound(ctx);
       await this.#checkVictory(ctx);
       if (room.status !== ROOM_STATUS.ACTIVE) return;
 
@@ -884,14 +1063,14 @@ export class GameEngine {
         return;
       }
 
-      // 5. Missões liberadas por cooldown, marcação e micro-missões.
+      // 5. Missões liberadas por cooldown, surpresas, marcação e micro-missões.
       for (const p of ctx.alive()) {
         if (!p.mission && p.missionDueAt && p.missionDueAt <= ctx.now) {
-          this.#assignMission(ctx, p);
-          ctx.notify(p, `mission:${id(p)}:${p.missionHistory.length}`, NEW_MISSION);
+          this.#shakeMission(ctx, p);
           this.#requestBroadcast(ctx);
         }
       }
+      this.#surprise(ctx);
       this.#markIdlePlayers(ctx);
       await this.#dispatchDueMicros(ctx);
       this.#sendDueBroadcast(ctx);
@@ -915,16 +1094,11 @@ export class GameEngine {
     const { room, now } = ctx;
     if (room.tiebreakActive || now < room.tiebreakAt || ctx.alive().length < 2) return;
     room.tiebreakActive = true;
-    // Encurta tudo que estava em andamento no ritmo antigo.
-    const trigger = plus(now, RULES.TIEBREAK_DELAY_SEC[1] * SEC);
+    // Encurta os prazos de resposta que estavam no ritmo antigo.
     const deadline = plus(now, RULES.TIEBREAK_RESPONSE_MS);
-    for (const a of ctx.attempts.filter((x) => x.open)) {
-      const set =
-        a.state === ATTEMPT.PENDING_DELAY
-          ? { triggerAt: earliest(a.triggerAt, trigger) }
-          : { deadlineAt: earliest(a.deadlineAt, deadline) };
-      const updated = await EliminationAttempt.findByIdAndUpdate(a._id, { $set: set }, { returnDocument: 'after' });
-      ctx.replaceAttempt(updated);
+    for (const a of ctx.attempts.filter((x) => x.open && x.state !== ATTEMPT.PENDING_DELAY)) {
+      const set = { deadlineAt: earliest(a.deadlineAt, deadline) };
+      ctx.replaceAttempt(await EliminationAttempt.findByIdAndUpdate(a._id, { $set: set }, { returnDocument: 'after' }));
     }
     const cap = plus(now, RULES.TIEBREAK_COOLDOWN_CAP_MS);
     for (const p of ctx.alive()) {

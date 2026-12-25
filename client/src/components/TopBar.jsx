@@ -43,7 +43,8 @@ export function TopBar() {
     <header className="sticky top-0 z-20 -mx-5 -mt-5 mb-5 flex items-center gap-3 bg-ink/95 px-5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 backdrop-blur">
       <PhaseRing elapsed={elapsed} />
       <div className="min-w-0 flex-1">
-        <p className="display tnum text-2xl" role="timer" aria-label="Tempo restante da partida">
+        <p className="text-xs leading-none whitespace-nowrap text-muted">O jogo acaba em</p>
+        <p className="display tnum mt-1 text-2xl" role="timer" aria-label="Tempo restante da partida">
           {countdown(endsAt, now)}
         </p>
         <div className="mt-1 flex items-center gap-1.5">

@@ -1,15 +1,16 @@
-import { BookOpen, Check, Crosshair, Eye, EyeOff, Hourglass, Scale, ScrollText, Search, Settings, Shuffle } from 'lucide-react';
+import { BookOpen, Check, Crosshair, Eye, EyeOff, Hourglass, Scale, ScrollText, Search, Settings, ShieldAlert, Shuffle } from 'lucide-react';
 import { useState } from 'react';
 import { LogPanel, RulesPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
 import { RoleCard } from '../components/RoleCard.jsx';
+import { RoundCard } from '../components/RoundCard.jsx';
 import { Tiebreak } from '../components/Tiebreak.jsx';
 import { TopBar } from '../components/TopBar.jsx';
-import { Banner, Button, Card, Pips, Sheet, cx } from '../components/ui.jsx';
-import { countdown, dayAndTime, useGameContext, useNow } from '../lib/format.js';
+import { Badge, Banner, Button, Card, Sheet, cx } from '../components/ui.jsx';
+import { countdown, dayAndTime, seconds, useGameContext, useNow } from '../lib/format.js';
 
 const COOLDOWN = {
-  KILL: 'Espere a poeira baixar',
+  KILL: 'Missão cumprida. Já dá para preparar a próxima, contra o mesmo alvo',
   SHIELD: 'O alvo estava protegido',
   RETREAT: 'Você recuou',
   OATH: 'A vítima usou o Juramento',
@@ -20,7 +21,8 @@ function TargetCard() {
   const now = useNow();
   const [shown, setShown] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const { me, target, mission, hunting } = state;
+  const { me, target, mission, hunting, round, room } = state;
+  const [min, max] = [room.settings.eliminationDelayMinSec, room.settings.eliminationDelayMaxSec].map((s) => seconds(s));
   const cooling = me.cooldownUntil && Date.parse(me.cooldownUntil) > now;
 
   const claim = async () => {
@@ -32,7 +34,7 @@ function TargetCard() {
   return (
     <Card className="relative">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm text-muted">Seu alvo</h2>
+        <h2 className="text-sm text-muted">Seu alvo nesta rodada</h2>
         <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} className="-my-2 -mr-2 flex min-h-11 items-center gap-1.5 px-2 text-sm font-semibold text-cyan">
           {shown ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
           {shown ? 'Ocultar' : 'Mostrar'}
@@ -43,7 +45,7 @@ function TargetCard() {
         <div className="rise">
           <p className="display text-5xl break-words">{target.name}</p>
           <p className="mt-4 text-sm text-muted">Sua missão</p>
-          <p className="mt-1 text-xl leading-snug">{mission ? mission.text : 'Uma nova missão chega quando o cooldown acabar.'}</p>
+          <p className="mt-1 text-xl leading-snug">{mission ? mission.text : 'Uma nova missão chega daqui a pouco.'}</p>
         </div>
       ) : (
         // Tarjas de tamanho fixo: nem o comprimento do nome escapa.
@@ -57,15 +59,15 @@ function TargetCard() {
       <div className="mt-6 space-y-3">
         {hunting ? (
           <Banner tone="cyan" icon={Hourglass}>
-            Eliminação registrada. Aja naturalmente: avisamos quando houver resposta.
+            Missão marcada. Aja naturalmente: a pessoa só é avisada entre {min} e {max} depois.
           </Banner>
         ) : (
-          <Button onClick={() => setConfirming(true)} disabled={cooling || !mission}>
+          <Button onClick={() => setConfirming(true)} disabled={cooling || !mission || round.over}>
             <Crosshair className="size-5" aria-hidden />
-            {cooling ? `Aguarde ${countdown(me.cooldownUntil, now)}` : 'Cumpri a Missão!'}
+            {round.over ? 'Rodada encerrada' : cooling ? `Aguarde ${countdown(me.cooldownUntil, now)}` : 'Cumpri a Missão!'}
           </Button>
         )}
-        {cooling && !hunting && <p className="text-center text-sm text-muted">{COOLDOWN[me.cooldownReason]}.</p>}
+        {cooling && !hunting && !round.over && <p className="text-center text-sm text-muted">{COOLDOWN[me.cooldownReason]}.</p>}
         {(me.swapCharges > 0 || mission?.freeSwap) && (
           <Button variant="quiet" onClick={() => run('/ability/swap')} disabled={Boolean(hunting) || !mission}>
             <Shuffle className="size-4" aria-hidden /> Trocar Missão ({mission?.freeSwap ? 'grátis' : me.swapCharges})
@@ -80,7 +82,7 @@ function TargetCard() {
 
       <Sheet open={confirming} onClose={() => setConfirming(false)} title="Aconteceu mesmo?">
         <p className="mb-5 text-muted">
-          A vítima será avisada daqui a alguns minutos e pode contestar. Se contestar, você vai precisar provar com um detalhe da cena.
+          A pessoa será avisada entre {min} e {max} depois e pode contestar. Se contestar, você vai precisar provar com um detalhe da cena.
         </p>
         <div className="space-y-3">
           <Button onClick={claim}>Sim, cumpri a missão</Button>
@@ -96,17 +98,15 @@ function TargetCard() {
 function MicroCard() {
   const { state, run, flash } = useGameContext();
   const now = useNow();
-  const { micro, me } = state;
-  const progress = me.microDone % me.microPerSwap;
+  const { micro } = state;
   const done = async () => {
-    const result = await run('/micro/complete');
-    if (result?.earnedSwap) flash({ id: Date.now(), title: 'Você ganhou 1 carga de Trocar Missão.' });
+    if (await run('/micro/complete')) flash({ id: Date.now(), title: 'Você ganhou 1 ponto.' });
   };
   return (
     <Card>
       <div className="mb-2 flex items-center justify-between gap-3">
         <h2 className="text-sm text-muted">Micro-missão de camuflagem</h2>
-        <Pips total={me.microPerSwap} left={progress} label="para ganhar uma troca" />
+        <Badge tone="cyan">+1 ponto</Badge>
       </div>
       {micro ? (
         <>
@@ -119,8 +119,45 @@ function MicroCard() {
           </div>
         </>
       ) : (
-        <p className="text-muted">A próxima chega em breve. Cumpra 2 para ganhar 1 Trocar Missão.</p>
+        <p className="text-muted">A próxima chega em breve. Se deixar passar, você só perde o ponto.</p>
       )}
+    </Card>
+  );
+}
+
+function PointsCard() {
+  const { state, run, flash } = useGameContext();
+  const [tip, setTip] = useState(null);
+  const { points, rewardCost } = state.me;
+  const buyTip = async () => {
+    const hint = await run('/reward', { reward: 'TIP' });
+    if (hint) setTip(hint);
+  };
+  const buySwap = async () => {
+    if (await run('/reward', { reward: 'SWAP' })) flash({ id: Date.now(), title: 'Você ganhou 1 Trocar Missão.' });
+  };
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="display text-2xl">Seus pontos</h2>
+        <span className={cx('display tnum text-4xl', points < 0 ? 'text-red' : 'text-cyan')}>{points}</span>
+      </div>
+      <p className="mt-1 text-sm text-muted">Missão cumprida vale 2. Micro-missão vale 1. Ser pego antes de cumprir a sua tira 1.</p>
+      <div className="mt-4 space-y-3">
+        <Button variant="quiet" onClick={buyTip} disabled={points < rewardCost.TIP}>
+          <ShieldAlert className="size-4" aria-hidden /> Dica do que evitar ({rewardCost.TIP} pontos)
+        </Button>
+        <Button variant="quiet" onClick={buySwap} disabled={points < rewardCost.SWAP}>
+          <Shuffle className="size-4" aria-hidden /> Mais 1 troca ({rewardCost.SWAP} pontos)
+        </Button>
+      </div>
+      <p className="mt-3 text-sm text-muted">A dica fala da missão que alguém tem contra você agora. Gastar pontos também te deixa mais perto da saída.</p>
+
+      <Sheet open={Boolean(tip)} onClose={() => setTip(null)} title="Dica do que evitar">
+        <p className="text-xl">{tip?.text}</p>
+        <p className="mt-2 mb-5 text-sm text-muted">Vale até o seu caçador mudar de missão.</p>
+        <Button onClick={() => setTip(null)}>Guardar dica</Button>
+      </Sheet>
     </Card>
   );
 }
@@ -156,13 +193,15 @@ function MissionTab() {
       )}
       {state.me.marked && (
         <Banner tone="red" icon={Crosshair}>
-          Você está Marcado. Elimine alguém para limpar a marca.
+          Você está Marcado. Cumpra uma missão para limpar a marca.
         </Banner>
       )}
       <Tiebreak />
-      <RoleCard />
+      <RoundCard />
       <TargetCard />
+      <RoleCard />
       <MicroCard />
+      <PointsCard />
       <Hints />
     </div>
   );

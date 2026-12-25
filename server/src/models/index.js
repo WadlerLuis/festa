@@ -19,6 +19,7 @@ const values = Object.values;
 const settingsSchema = new Schema(
   {
     endsAt: { type: Date, required: true },
+    lives: { type: Number, default: SETTINGS_DEFAULTS.lives },
     sleepWindowEnabled: { type: Boolean, default: SETTINGS_DEFAULTS.sleepWindowEnabled },
     sleepStartHour: { type: Number, default: SETTINGS_DEFAULTS.sleepStartHour },
     sleepEndHour: { type: Number, default: SETTINGS_DEFAULTS.sleepEndHour },
@@ -48,8 +49,23 @@ const roomSchema = new Schema(
     endsAt: Date,
     tiebreakActive: { type: Boolean, default: false },
 
+    // Rodada atual. O relógio só ganha hora depois da primeira missão marcada, e
+    // só aparece para os jogadores a partir de clockAt.
+    round: { type: Number, default: 0 },
+    roundStartedAt: Date,
+    roundClockAt: Date,
+    roundEndsAt: Date,
+    roundClockOn: { type: Boolean, default: false },
+    // Rodadas encerradas. `loserId` fica vazio quando ninguém perdeu nada.
+    rounds: {
+      type: [{ _id: false, number: Number, endedAt: Date, waitMs: Number, alive: Number, loserId: { type: ObjectId, ref: 'Player' }, out: Boolean }],
+      default: [],
+    },
+
     // As micro-missões chegam em ondas, iguais para todos.
     nextMicroAt: Date,
+    // Próxima missão que o jogo troca de surpresa.
+    nextSurpriseAt: Date,
     // Próxima troca de papéis. Vazio quando não haverá mais nenhuma.
     nextRolesAt: Date,
     // Próximo aviso geral por WhatsApp (se houver um pedido) e o último enviado.
@@ -82,7 +98,7 @@ const playerSchema = new Schema(
 
     role: { type: String, enum: values(ROLE) },
     roleSince: Date,
-    // Cargas do poder do papel atual. As trocas ganhas em micro-missões ficam à
+    // Cargas do poder do papel atual. As trocas compradas com pontos ficam à
     // parte, porque não se perdem quando o papel muda.
     abilityCharges: { type: Number, default: 0 },
     swapCharges: { type: Number, default: 0 },
@@ -96,22 +112,33 @@ const playerSchema = new Schema(
     cooldownUntil: Date,
     cooldownReason: String,
 
+    livesLeft: { type: Number, default: 0 },
+    // Rodadas em que esta pessoa perdeu uma vida.
+    lostRounds: { type: [Number], default: [] },
+    // Última rodada em que cumpriu a missão: nela, não pode perder vida.
+    safeRound: { type: Number, default: 0 },
+    // Missões cumpridas, com confirmação, e vezes em que foi pego desprotegido.
     kills: { type: Number, default: 0 },
+    caught: { type: Number, default: 0 },
     lastKillAt: Date,
     markedAt: Date,
     markHintUsed: { type: Boolean, default: false },
     hints: { type: [noteSchema], default: [] },
 
     microDone: { type: Number, default: 0 },
+    // Os pontos ganhos são calculados (ver engine/points.js); só o gasto é gravado.
+    pointsSpent: { type: Number, default: 0 },
+    // A missão de que fala a última dica comprada. Nunca sai do servidor.
+    lastTipAbout: String,
     haunting: currentMissionSchema,
     hauntingHistory: { type: [String], default: [] },
 
     notices: { type: [noteSchema], default: [] },
 
     eliminatedAt: Date,
-    eliminatedBy: { type: ObjectId, ref: 'Player' },
     eliminationReason: { type: String, enum: values(ELIMINATION_REASON) },
-    // Só quem chegou vivo ao fim. Fantasmas ficam fora do ranking.
+    // Quem chegou vivo ao fim. Se foram menos de 3, os últimos a cair completam o
+    // pódio. Os outros fantasmas ficam fora do ranking.
     placement: Number,
   },
   { timestamps: true },
@@ -124,12 +151,14 @@ const attemptSchema = new Schema(
     roomId: { type: ObjectId, ref: 'Room', required: true, index: true },
     hunterId: { type: ObjectId, ref: 'Player', required: true },
     victimId: { type: ObjectId, ref: 'Player', required: true },
+    round: { type: Number, required: true },
+    claimedAt: { type: Date, required: true },
     missionKey: String,
     missionText: { type: String, required: true },
     state: { type: String, enum: values(ATTEMPT), default: ATTEMPT.PENDING_DELAY },
     open: { type: Boolean, default: true },
-    // Um estado final só vira "settled" depois que todos os efeitos (morte,
-    // cooldown, herança, avisos) foram gravados. O scheduler retoma os pendentes.
+    // Um estado final só vira "settled" depois que todos os efeitos (pontos,
+    // proteção, cooldown, avisos) foram gravados. O scheduler retoma os pendentes.
     settled: { type: Boolean, default: false },
     triggerAt: { type: Date, required: true },
     deadlineAt: Date,
@@ -144,6 +173,7 @@ const attemptSchema = new Schema(
 attemptSchema.index({ hunterId: 1 }, { unique: true, partialFilterExpression: { open: true }, name: 'one_open_per_hunter' });
 attemptSchema.index({ victimId: 1 }, { unique: true, partialFilterExpression: { open: true }, name: 'one_open_per_victim' });
 attemptSchema.index({ roomId: 1, settled: 1 });
+attemptSchema.index({ roomId: 1, round: 1 });
 
 /* ------------------------------------------------------------- Juramentos */
 const oathLogSchema = new Schema({
@@ -163,6 +193,8 @@ const missionSchema = new Schema({
   key: { type: String, required: true, unique: true },
   category: { type: String, enum: values(MISSION_CATEGORY), required: true, index: true },
   text: { type: String, required: true },
+  // O que a vítima lê ao comprar uma dica. Só as missões de eliminação têm.
+  tip: String,
   // Pode ser trocada sem gastar carga (missões com álcool).
   freeSwap: { type: Boolean, default: false },
   active: { type: Boolean, default: true },

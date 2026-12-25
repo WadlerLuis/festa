@@ -2,10 +2,20 @@
 import { ROLE } from './constants.js';
 import { shuffle } from './random.js';
 
-/** Círculo fechado: cada id caça o próximo. Devolve Map(caçador -> alvo). */
-export function buildCircle(rng, ids) {
-  const order = shuffle(rng, ids);
-  return new Map(order.map((id, i) => [id, order[(i + 1) % order.length]]));
+/**
+ * Círculo fechado: cada id caça o próximo. Devolve Map(caçador -> alvo). Com
+ * `previous` (id -> alvo anterior), evita repetir alvos sempre que possível.
+ */
+export function buildCircle(rng, ids, previous = new Map()) {
+  let best;
+  for (let i = 0; i < 40; i += 1) {
+    const order = shuffle(rng, ids);
+    const circle = new Map(order.map((id, j) => [id, order[(j + 1) % order.length]]));
+    const repeats = ids.filter((id) => circle.get(id) === previous.get(id)).length;
+    if (!best || repeats < best.repeats) best = { circle, repeats };
+    if (!repeats) break;
+  }
+  return best.circle;
 }
 
 /**

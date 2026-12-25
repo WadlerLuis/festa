@@ -2,7 +2,7 @@ import http from 'node:http';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { connectDb, disconnectDb } from '../src/db.js';
-import { WhatsappMessage } from '../src/models/index.js';
+import { Player, WhatsappMessage } from '../src/models/index.js';
 import { WhatsappService } from '../src/services/whatsapp.js';
 import { MIN, fakeClock } from './helpers.js';
 
@@ -59,6 +59,29 @@ describe('Evolution API', () => {
     await service(fakeClock(), { apiVersion: '1' }).sendTest(room, player);
     expect(requests[0].body.textMessage.text).toContain('https://festa.test/room/ABC23');
   });
+
+  it('no fim do jogo, manda a imagem do pódio para todos', async () => {
+    const roomId = new mongoose.Types.ObjectId();
+    const people = await Player.create(
+      ['Bia Souza', 'Conceição 🎉', 'Davi', 'Edu'].map((realName, i) => ({ roomId, token: `t${i}`, realName, whatsapp: `556599999000${i}`, kills: 3 - i, placement: i < 3 ? i + 1 : undefined })),
+    );
+    const clock = fakeClock();
+    const messages = people.map((x) => ({ player: x, kind: 'FINISHED', dedupeKey: `fim:${x._id}` }));
+    const s = service(clock, { appName: 'Círculo' });
+    s.kick = () => {};
+    replies = [201, 400, 201, 201, 201];
+    await s.enqueue({ _id: roomId, code: 'ABC23' }, messages, clock());
+    await s.drain();
+    expect(requests[0].url).toBe('/message/sendMedia/festa%201');
+    expect(requests[0].body).toMatchObject({ number: '5565999990000', mediatype: 'image', mimetype: 'image/png' });
+    expect(Buffer.from(requests[0].body.media, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    expect(requests[0].body.caption).toContain('O jogo acabou');
+    // A segunda imagem foi recusada: a pessoa recebe pelo menos o texto.
+    expect(requests.map((r) => r.url.split('/')[2])).toEqual(['sendMedia', 'sendMedia', 'sendText', 'sendMedia', 'sendMedia']);
+    expect(requests[2].body.text).toContain('O jogo acabou');
+    expect(new Set(requests.filter((r) => r.body.media).map((r) => r.body.media)).size).toBe(1);
+    expect(await WhatsappMessage.countDocuments({ roomId, status: 'SENT' })).toBe(4);
+  }, 20_000);
 
   it('erro temporário tenta de novo depois; erro de chave desiste', async () => {
     const clock = fakeClock();

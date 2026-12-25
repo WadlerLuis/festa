@@ -114,10 +114,11 @@ export function createApi({ engine, whatsapp, config, clock }) {
 
   act.post('/ability/swap', command((me) => engine.swapMission(me)));
   act.post('/ability/radar', command((me) => engine.useRadar(me)));
-  act.post('/ability/false-alarm', command((me, { playerId }) => engine.falseAlarm(me, playerId)));
+  act.post('/ability/alarm', command((me, { playerId }) => engine.alarm(me, playerId)));
   act.post('/ability/mark-hint', command((me) => engine.useMarkHint(me)));
 
   act.post('/micro/complete', command((me) => engine.completeMicro(me)));
+  act.post('/reward', command((me, { reward }) => engine.redeem(me, reward)));
   act.post('/haunt', command((me) => engine.haunt(me)));
   act.post('/vote', command((me, { playerId }) => engine.vote(me, playerId)));
 
