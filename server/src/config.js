@@ -39,7 +39,6 @@ export const config = {
   mongoUri: text(env.MONGO_URI, text(env.MONGO_URL)),
   mongoDbName: text(env.DB_NAME, 'Festa_db'),
   timezone: text(env.TZ, 'America/Cuiaba'),
-  discreetCity: text(env.DISCREET_CITY, 'Cuiabá'),
   schedulerIntervalMs: 5000,
   debugKey: text(env.DEBUG_KEY),
   whatsapp: {

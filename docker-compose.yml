@@ -17,7 +17,6 @@ services:
       APP_NAME: ${APP_NAME:-Círculo Oculto}
       APP_BASE_URL: ${APP_BASE_URL:-https://festa.playturing.com.br}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
-      DISCREET_CITY: ${DISCREET_CITY:-Cuiabá}
       MONGO_URI: ${MONGO_URI:?defina MONGO_URI no Environment do Dokploy}
       DB_NAME: ${DB_NAME:-Festa_db}
       WHATSAPP_MOCK: ${WHATSAPP_MOCK:-true}

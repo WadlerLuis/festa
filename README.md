@@ -1,14 +1,14 @@
 # Círculo Oculto
 
-Jogo social de missões secretas para festas, no estilo Battle Royale. Cada convidado tem um alvo e uma missão na vida real; a cada rodada, no máximo uma pessoa sai do jogo. Vence quem sobrar.
+Jogo social de missões secretas para festas, no estilo Battle Royale. Cada convidado tem um alvo e uma missão na vida real; a cada rodada, uma pessoa sai do jogo. Vence quem sobrar, ou quem tiver mais pontos quando o tempo acabar.
 
 ### Como é uma rodada
 
-1. Todos recebem um alvo e uma missão novos. O relógio ainda não corre.
-2. Quando a primeira missão é cumprida, o relógio da rodada começa para todos.
-3. Quem cumpre a missão ganha 2 pontos e fica **protegido** até o fim da rodada, mesmo que também seja pego.
-4. Quem é pego antes de marcar a própria missão perde 1 ponto, mas continua no jogo e ainda pode se proteger.
-5. Quando o relógio zera, perde uma vida quem tem menos pontos entre os que não cumpriram. Empate se resolve por sorteio. Se todos cumprirem, ninguém perde nada.
+1. Todos recebem um alvo e uma missão novos.
+2. Quem cumpre a missão marca no app e já recebe outra, contra outra pessoa. A 1ª missão da rodada vale 4 pontos, a 2ª vale 3 e as outras valem 2.
+3. O tempo da rodada só começa a correr depois da primeira missão.
+4. Quem é pego antes de marcar uma missão perde 1 ponto (no máximo uma vez por rodada) e continua no jogo.
+5. Quando o tempo da rodada acaba, perde uma vida quem tem menos pontos no total. É sempre 1 pessoa, e empate se resolve por sorteio.
 
 O anfitrião escolhe se cada um começa com 1 (padrão), 2 ou 3 vidas.
 
@@ -74,7 +74,7 @@ server/src
 ├── services/whatsapp.js    fila persistente e envio pela Evolution API
 ├── services/push.js        avisos no celular (Web Push)
 ├── services/podium.js      imagem com os 3 últimos sobreviventes
-├── data/missionsSeed.js    213 missões
+├── data/missionsSeed.js    383 missões
 └── models/                 schemas do MongoDB
 client/src
 ├── screens/                uma tela por estado (`state.screen` vem do servidor)
@@ -104,26 +104,30 @@ PENDING_DELAY ─┬─ escudo ──────────────► BLO
                                                     └─ Juramento ───────► OVERTURNED_BY_OATH
 ```
 
-Qualquer estado aberto vai para `VOIDED` quando a tentativa perde o sentido: W.O. de um dos lados ou fim da partida.
+Qualquer estado aberto vai para `VOIDED` quando a tentativa perde o sentido, como na saída de quem marcou.
 
 ### Regras que o código define além do básico
 
 - A vítima é avisada entre 3 e 5 min depois da marcação, em um momento sorteado, em todas as fases.
 - O relógio da rodada só aparece junto com esse aviso, para não entregar o minuto da cena. A duração dele é calculada de novo a cada rodada: divide o tempo acordado que resta pelas rodadas que faltam e desconta a espera até a primeira missão, medida nas rodadas anteriores. O mínimo são 5 min.
 - Missão marcada antes de o relógio zerar ainda vale. A rodada espera as respostas em aberto, com prazo de pelo menos 5 min.
-- Quem marcou a própria missão antes de ser pego não perde o ponto. Se a confirmação vier depois, o ponto volta.
+- Quem marcou uma missão antes de ser pego não perde o ponto. Se a confirmação vier depois, o ponto volta.
+- O valor (4, 3 ou 2) é definido na marcação, mas só aparece na confirmação, para não contar que alguém já marcou.
+- Missão marcada e ainda sem resposta não se perde: se a partida acabar ou o alvo sair do jogo, ela vale.
 - W.O. tira do jogo na hora, com qualquer número de vidas, e não conta como a pessoa da rodada.
-- Quem cumpre a missão recebe outra contra o mesmo alvo, para somar pontos. Espera antes de tentar de novo: 15 min no Aquecimento, 5 min na Aceleração, nenhuma na Morte Súbita, e nunca mais que 1/3 do relógio da rodada.
+- Toda missão nova (cumprida, trocada, surpresa, Alarme ou rodada) vem com outro alvo, de preferência alguém que a pessoa ainda não caçou. Só repete quando restam 2 vivos. Não há tempo de espera, e até 3 missões podem aguardar resposta ao mesmo tempo.
+- Várias pessoas podem acusar o mesmo alvo. As acusações são respondidas uma de cada vez.
 - O próprio jogo também troca missões de surpresa, com o mesmo aviso do Alarme do Sabotador e na mesma quantidade, para ninguém saber se foi uma pessoa. Nada disso passa pelo WhatsApp.
 - Cada pessoa tem 1 Juramento para a partida inteira.
 - Fica Marcado quem passa 20% da partida (sem contar a soneca) sem cumprir nenhuma missão, a partir da Aceleração.
-- O desempate abre 30 min antes do fim, ou no início da Morte Súbita em partidas curtas. A votação fecha 1 min antes do fim. Empate se resolve por pontos, depois por vidas, depois por missões cumpridas, depois por ordem de entrada.
-- No desempate, os prazos de resposta caem para 3 min e os cooldowns para no máximo 1 min.
+- Nos 30 min finais (ou desde o início da Morte Súbita, em partidas curtas) os prazos de resposta caem para 3 min.
+- As missões param de valer 6 min antes da hora marcada, e é para esse momento que o relógio do app conta. As últimas respostas vão até 4 min antes. Vence quem tem mais pontos.
+- Só se houver empate no 1º lugar abre uma votação, até 1 min antes do fim. Quem está empatado não vota; os outros vivos e os fantasmas votam. Se os votos empatarem, vale quem cumpriu mais missões, depois quem chegou a esse total primeiro.
 - O fim do jogo tem data e hora exatas, entre 1 h e 72 h depois do início. As fases são calculadas sobre esse intervalo.
-- Os papéis dos vivos são sorteados de novo a cada 1/6 da partida, entre 20 min e 4 h. Nunca na soneca nem depois que o desempate abre. Ninguém repete o papel, a não ser que seja impossível, e o poder não usado se perde. As trocas compradas com pontos ficam.
+- Os papéis dos vivos são sorteados de novo a cada 1/6 da partida, entre 20 min e 4 h. Nunca na soneca nem na reta final. Ninguém repete o papel, a não ser que seja impossível, e o poder não usado se perde. As trocas compradas com pontos ficam.
 - O ranking final tem quem chegou vivo ao fim. Se forem menos de 3, os últimos a cair completam o pódio. Os outros fantasmas aparecem numa lista à parte e ainda podem ganhar medalhas.
-- Pontos: missão cumprida vale 2, micro-missão vale 1 e ser pego antes de marcar a sua tira 1. O total pode ficar negativo e vale a partida inteira. Com 2 pontos se compra uma dica do que evitar (o tema da missão que o caçador tem naquele momento, sem citar a missão nem o caçador) ou uma Trocar Missão. Não cumprir uma micro-missão não tira nada.
-- Micro-missões chegam em ondas, iguais para todos, e nunca durante a soneca.
+- Missão secundária vale 1 ponto, e não cumprir não tira nada. O total de pontos pode ficar negativo e vale a partida inteira. Com 2 pontos se compra uma dica do que evitar (o tema da missão que um caçador tem naquele momento, sem citar a missão nem quem caça) ou uma Trocar Missão.
+- Missões secundárias chegam em ondas, iguais para todos, e nunca durante a soneca.
 - A missão com álcool pode ser trocada de graça por qualquer jogador (`freeSwap` no seed).
 - A lista de nomes da sala some depois do sorteio. Só o anfitrião (para remover alguém) e o Sabotador (para escolher o alvo do alarme) ainda a recebem.
 - O Alarme lista todos os participantes, inclusive fantasmas, para não revelar quem já morreu.

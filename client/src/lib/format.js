@@ -90,7 +90,7 @@ export const ROLES = {
     power: 'Trocar Missão',
     charges: 2,
     text: 'Não gostou da sua missão? Sorteie outra, até 2 vezes.',
-    how: 'O botão Trocar Missão fica no cartão do seu alvo.',
+    how: 'O botão Trocar Missão fica no cartão Sua missão. O alvo também muda.',
   },
   MEDIC: {
     name: 'Médico',
@@ -104,7 +104,7 @@ export const ROLES = {
     power: 'Radar',
     charges: 1,
     text: 'Revela 1 pista verdadeira sobre quem está te caçando.',
-    how: 'A pista vale só para esta rodada: na próxima, seu caçador muda.',
+    how: 'A pista vale para agora: quem te caça muda sempre.',
   },
   SABOTEUR: {
     name: 'Sabotador',

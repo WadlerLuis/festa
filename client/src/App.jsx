@@ -2,17 +2,16 @@ import { WifiOff } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Toasts } from './components/Toasts.jsx';
 import { Button } from './components/ui.jsx';
-import { tabStore } from './lib/api.js';
 import { GameContext } from './lib/format.js';
 import { useGame } from './lib/useGame.js';
 import { usePush } from './lib/usePush.js';
 import { Dashboard } from './screens/Dashboard.jsx';
-import { Discreet } from './screens/Discreet.jsx';
 import { HunterProof, VictimAlert, VictimVerdict } from './screens/Dispute.jsx';
 import { Entry } from './screens/Entry.jsx';
 import { Ghost } from './screens/Ghost.jsx';
 import { Lobby } from './screens/Lobby.jsx';
 import { Onboarding } from './screens/Onboarding.jsx';
+import { VoteScreen } from './screens/Vote.jsx';
 
 const Dossier = lazy(() => import('./screens/Dossier.jsx'));
 const Debug = lazy(() => import('./screens/Debug.jsx'));
@@ -26,10 +25,10 @@ const SCREENS = {
   VICTIM_VERDICT: VictimVerdict,
   HUNTER_PROOF: HunterProof,
   GHOST: Ghost,
+  VOTE: VoteScreen,
   DOSSIER: Dossier,
 };
 
-const DISCREET_KEY = 'co.discreet';
 const Splash = ({ children }) => (
   <main className="page flex min-h-dvh flex-col items-center justify-center gap-5 text-center text-muted">{children}</main>
 );
@@ -56,12 +55,6 @@ function Game() {
   const [invite, setInvite] = useState(invitedTo);
   const [suggested] = useState(installedFor);
   const [flash, setFlash] = useState(null);
-  const [discreet, setDiscreetState] = useState(() => tabStore.get(DISCREET_KEY) === '1');
-
-  const setDiscreet = useCallback((on) => {
-    tabStore.set(DISCREET_KEY, on ? '1' : null);
-    setDiscreetState(on);
-  }, []);
 
   /** Executa um comando e mostra o erro, se houver. Devolve undefined em caso de erro. */
   const run = useCallback(
@@ -82,11 +75,10 @@ function Game() {
       run,
       push,
       flash: setFlash,
-      setDiscreet,
       // Quem sai do aparelho não deixa os avisos chegando nele.
       forget: () => push.release().finally(game.forget),
     }),
-    [game, run, push, setDiscreet],
+    [game, run, push],
   );
 
   const code = state?.room.code;
@@ -100,15 +92,15 @@ function Game() {
     document.querySelector('link[rel=manifest]').href = `/manifest.webmanifest${roomForIcon ? `?sala=${roomForIcon}` : ''}`;
   }, [roomForIcon]);
 
-  const inGame = state?.room.status === 'ACTIVE';
-  const showDiscreet = discreet && inGame;
   useEffect(() => {
-    document.title = showDiscreet ? 'Clima' : (state?.appName ?? document.title);
-  }, [showDiscreet, state?.appName]);
+    document.title = state?.appName ?? document.title;
+  }, [state?.appName]);
+  const caseText = { VICTIM_ALERT: state?.accused, VICTIM_VERDICT: state?.accused, HUNTER_PROOF: state?.proof }[state?.screen]?.missionText ?? '';
   useEffect(() => {
-    if (state?.screen === 'VICTIM_ALERT' && !showDiscreet) navigator.vibrate?.([200, 100, 200, 100, 400]);
-  }, [state?.screen, showDiscreet]);
+    if (state?.screen === 'VICTIM_ALERT') navigator.vibrate?.([200, 100, 200, 100, 400]);
+  }, [state?.screen, caseText]);
 
+  // Duas acusações seguidas usam a mesma tela: a segunda precisa começar do zero.
   let content;
   if (status === 'loading') content = <Splash>Carregando…</Splash>;
   else if (status === 'offline') {
@@ -135,13 +127,11 @@ function Game() {
         }}
       />
     );
-  } else if (showDiscreet) {
-    content = <Discreet onExit={() => setDiscreet(false)} />;
   } else {
     const Screen = SCREENS[state.screen];
     content = (
       <Suspense fallback={<Splash>Abrindo o dossiê…</Splash>}>
-        <Screen key={state.screen} />
+        <Screen key={`${state.screen}:${caseText}`} />
       </Suspense>
     );
   }
@@ -149,7 +139,7 @@ function Game() {
   return (
     <GameContext.Provider value={context}>
       {content}
-      {!showDiscreet && <Toasts flash={flash} notices={status === 'ready' && !otherRoom ? state.notices : null} />}
+      <Toasts flash={flash} notices={status === 'ready' && !otherRoom ? state.notices : null} />
     </GameContext.Provider>
   );
 }

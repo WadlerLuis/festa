@@ -65,7 +65,7 @@ export async function startGame(world, count, { settings = {}, roles = {} } = {}
   return { roomId: room._id, hostId: host._id, p: p.map((x) => x._id), names: p.map((x) => x.realName) };
 }
 
-/** Os vivos na ordem do círculo: cada um caça o seguinte. Muda a cada rodada. */
+/** Os vivos na ordem do círculo: cada um caça o seguinte. Só vale no começo de uma rodada com 4 pessoas ou mais. */
 export async function circleOrder(roomId) {
   const alive = await Player.find({ roomId, status: 'ALIVE' }).sort({ _id: 1 }).lean();
   const byId = new Map(alive.map((p) => [String(p._id), p]));
@@ -121,15 +121,9 @@ export async function knockOut(world, roomId, hunterId) {
 
 export const sameId = (a, b) => String(a) === String(b);
 
-/** O círculo dos vivos precisa ser um ciclo único e fechado. */
-export async function circleOfAlive(roomId) {
+/** Todo vivo precisa ter uma missão contra outra pessoa viva. Devolve quem não tem. */
+export async function withoutTarget(roomId) {
   const alive = await Player.find({ roomId, status: 'ALIVE' }).lean();
-  const byId = new Map(alive.map((x) => [String(x._id), x]));
-  const visited = new Set();
-  let cur = alive[0];
-  while (cur && !visited.has(String(cur._id))) {
-    visited.add(String(cur._id));
-    cur = byId.get(String(cur.targetId));
-  }
-  return { aliveCount: alive.length, closed: Boolean(cur) && sameId(cur._id, alive[0]._id) && visited.size === alive.length };
+  const ids = new Set(alive.map((x) => String(x._id)));
+  return alive.filter((x) => !x.mission || !ids.has(String(x.targetId)) || sameId(x.targetId, x._id)).map((x) => x.realName);
 }

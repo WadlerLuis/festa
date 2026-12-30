@@ -1,7 +1,6 @@
 import { Check, Copy, LogOut, MessageCircle, Moon, UserMinus } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
-import { Circle } from '../components/Circle.jsx';
 import { AppOnlyNotice } from '../components/Delivery.jsx';
 import { PushCard } from '../components/Push.jsx';
 import { KickSheet } from '../components/Options.jsx';
@@ -78,11 +77,11 @@ function Forecast() {
   return (
     <div className="rounded-xl bg-raised px-4 py-3 text-sm">
       <p className="font-medium">
-        {tight ? 'Pouco tempo para tantas rodadas' : `Previsão: ${rounds} rodadas, cada uma com cerca de ${duration(Math.round(clockMs / FIVE_MIN) * FIVE_MIN)} de relógio`}
+        {tight ? 'Pouco tempo para tantas rodadas' : `Previsão: ${rounds} rodadas, cada uma com cerca de ${duration(Math.round(clockMs / FIVE_MIN) * FIVE_MIN)}`}
       </p>
       <p className="mt-0.5 text-muted">
         {tight
-          ? `Com ${people} pessoas, seriam ${rounds} rodadas até sobrar só uma. Diminua as vidas ou marque o fim para mais tarde. Se não der tempo, a votação decide.`
+          ? `Com ${people} pessoas, seriam ${rounds} rodadas até sobrar só uma. Diminua as vidas ou marque o fim para mais tarde. Se não der tempo, vence quem tiver mais pontos.`
           : `Conta feita para ${people} pessoas. O tempo se ajusta sozinho durante o jogo, para acabar perto da hora marcada.`}
       </p>
     </div>
@@ -117,7 +116,7 @@ function Settings() {
     <Card className="space-y-5">
       <h2 className="display text-2xl">Configuração</h2>
       <EndPicker value={s.endsAt} onSave={(endsAt) => set({ endsAt })} />
-      <Row label="Vidas por jogador" hint="A cada rodada, no máximo 1 pessoa perde uma.">
+      <Row label="Vidas por jogador" hint="A cada rodada, 1 pessoa perde uma.">
         <Select value={s.lives} onChange={(v) => set({ lives: v })} options={options([1, 2, 3], livesLabel)} />
       </Row>
       <Forecast />
@@ -136,7 +135,7 @@ function Settings() {
       <Toggle
         checked={s.whatsappNewMissions}
         onChange={(v) => set({ whatsappNewMissions: v })}
-        label="Avisar novas micro-missões no WhatsApp"
+        label="Avisar novas missões secundárias no WhatsApp"
         hint="Desligado, o WhatsApp só avisa quando alguém precisa responder ou o jogo muda."
       />
     </Card>
@@ -220,33 +219,19 @@ export function Lobby() {
 
   return (
     <main className="page space-y-5">
-      <Circle players={room.players}>
+      <header className="flex items-end justify-between gap-4">
         <div>
-          <p className="text-sm text-muted">Sala</p>
-          <p className="display text-5xl tracking-wider">{room.code}</p>
-          <p className="mt-1 text-sm text-muted">
-            {room.players.length} {room.players.length === 1 ? 'pessoa' : 'pessoas'}
-          </p>
+          <p className="text-sm text-muted">Código da sala</p>
+          <h1 className="display text-6xl tracking-wider">{room.code}</h1>
         </div>
-      </Circle>
-
-      {askPush && <PushCard />}
-      <Card className="space-y-3">
-        <h1 className="display text-2xl">Convide a festa</h1>
-        {qr && <img src={qr} alt={`QR Code para entrar na sala ${room.code}`} className="mx-auto w-full max-w-52 rounded-xl" />}
-        <Button onClick={copy}>
-          {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-          {copied ? 'Link copiado' : 'Copiar Link de Convite'}
-        </Button>
-        <a href={share} target="_blank" rel="noreferrer" className="flex min-h-13 items-center justify-center gap-2 rounded-xl bg-raised font-semibold hover:bg-line">
-          <MessageCircle className="size-4" aria-hidden /> Enviar no WhatsApp
-        </a>
-      </Card>
+        <p className="text-right" role="status">
+          <span className="display tnum block text-6xl text-cyan">{room.players.length}</span>
+          <span className="text-sm text-muted">{room.players.length === 1 ? 'pessoa na sala' : 'pessoas na sala'}</span>
+        </p>
+      </header>
 
       <Card>
-        <h2 className="display mb-2 text-2xl">
-          {room.players.length === 1 ? '1 pessoa na sala' : `${room.players.length} pessoas na sala`}
-        </h2>
+        <h2 className="display mb-2 text-2xl">Quem já entrou</h2>
         <ul className="divide-y divide-line">
           {room.players.map((p) => (
             <li key={p.id} className="flex min-h-12 items-center gap-2">
@@ -265,6 +250,19 @@ export function Lobby() {
           Você entrou com o WhatsApp <strong className="tnum whitespace-nowrap text-text">{maskPhone(me.whatsapp)}</strong>. É com ele que você volta se o app fechar. Se estiver
           errado, saia da sala e entre de novo.
         </p>
+      </Card>
+
+      {askPush && <PushCard />}
+      <Card className="space-y-3">
+        <h2 className="display text-2xl">Convide a festa</h2>
+        {qr && <img src={qr} alt={`QR Code para entrar na sala ${room.code}`} className="mx-auto w-full max-w-52 rounded-xl" />}
+        <Button onClick={copy}>
+          {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+          {copied ? 'Link copiado' : 'Copiar Link de Convite'}
+        </Button>
+        <a href={share} target="_blank" rel="noreferrer" className="flex min-h-13 items-center justify-center gap-2 rounded-xl bg-raised font-semibold hover:bg-line">
+          <MessageCircle className="size-4" aria-hidden /> Enviar no WhatsApp
+        </a>
       </Card>
 
       {!askPush && <PushCard />}

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pointsOf } from '../src/engine/points.js';
 import { EliminationAttempt, GameEvent, Player, Room } from '../src/models/index.js';
-import { HOUR, MIN, attemptBy, circleOfAlive, circleOrder, createWorld, endRound, fulfil, knockOut, noticesTo, player, room, sameId, startGame, strike, viewOf } from './helpers.js';
+import { HOUR, MIN, attemptBy, circleOrder, createWorld, endRound, fulfil, knockOut, noticesTo, player, room, sameId, startGame, strike, viewOf, withoutTarget } from './helpers.js';
 
 let world;
 beforeAll(async () => {
@@ -20,7 +20,7 @@ describe('relógio da rodada', () => {
     }
     expect(await room(roomId)).toMatchObject({ round: 1, roundClockOn: false });
     expect(await alive(roomId)).toBe(5);
-    expect((await viewOf(world, roomId, p[0])).round).toMatchObject({ number: 1, endsAt: null, safe: false, lowest: false });
+    expect((await viewOf(world, roomId, p[0])).round).toMatchObject({ number: 1, endsAt: null, lowest: false });
   });
 
   it('começa com o aviso à vítima, sem entregar a hora da marcação', async () => {
@@ -84,17 +84,17 @@ describe('relógio da rodada', () => {
 });
 
 describe('fim da rodada', () => {
-  it('sai só uma pessoa: a de menos pontos entre quem não cumpriu', async () => {
+  it('sai só uma pessoa: a que tem menos pontos', async () => {
     const { roomId, p } = await startGame(world, 7);
     const [A, B, C, D, E, F, G] = p;
-    // Todos têm 3 pontos; só E e G ficam com menos. G tem menos ainda, mas cumpre.
+    // Todos têm 3 pontos, menos E (1) e G, que começa devendo e se recupera.
     await Player.updateMany({ roomId }, { $set: { microDone: 3 } });
     await Player.updateOne({ _id: E }, { $set: { microDone: 1 } });
-    await Player.updateOne({ _id: G }, { $set: { pointsSpent: 9 } });
+    await Player.updateOne({ _id: G }, { $set: { pointsSpent: 4 } });
     await fulfil(world, roomId, G); // pega A
-    expect((await viewOf(world, roomId, G)).round).toMatchObject({ safe: true, lowest: false });
-    expect((await viewOf(world, roomId, E)).round).toMatchObject({ safe: false, lowest: true });
-    expect((await viewOf(world, roomId, C)).round).toMatchObject({ safe: false, lowest: false });
+    expect((await viewOf(world, roomId, G)).round).toMatchObject({ lowest: false });
+    expect((await viewOf(world, roomId, E)).round).toMatchObject({ lowest: true });
+    expect((await viewOf(world, roomId, C)).round).toMatchObject({ lowest: false });
 
     const before = new Map((await circleOrder(roomId)).map((x) => [String(x._id), x]));
     const r = await endRound(world, roomId);
@@ -105,29 +105,27 @@ describe('fim da rodada', () => {
     expect(await player(E)).toMatchObject({ status: 'GHOST', eliminationReason: 'ROUND', livesLeft: 0 });
     expect(await alive(roomId)).toBe(6);
 
-    // Rodada nova: alvo novo, missão nova e ninguém protegido.
+    // Rodada nova: alvo e missão novos para todos.
     for (const x of [A, B, C, D, F, G]) {
       const now = await player(x);
       expect(sameId(now.targetId, before.get(String(x)).targetId)).toBe(false);
       expect(now.mission.key).not.toBe(before.get(String(x)).mission.key);
-      expect(now.cooldownUntil).toBeUndefined();
       const view = await viewOf(world, roomId, x);
-      expect(view.round).toMatchObject({ number: 2, safe: false, endsAt: null });
+      expect(view.round).toMatchObject({ number: 2, endsAt: null });
       const notice = view.notices.find((n) => n.kind === 'ROUND');
       expect(notice.title).toBe('Rodada 2');
       // Todos ficam sabendo que alguém saiu, mas não quem.
       expect(notice.text).toContain('Uma pessoa saiu');
       expect(JSON.stringify(view.log)).not.toContain('Jogador');
     }
-    expect((await circleOfAlive(roomId)).closed).toBe(true);
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 
   it('ser pego não tira do jogo quem já cumpriu', async () => {
     const { roomId, p } = await startGame(world, 4);
     const [A, B, C, D] = p;
     await fulfil(world, roomId, B); // B pega C
-    await fulfil(world, roomId, A); // A pega B, que já estava protegido
-    await Player.updateOne({ _id: B }, { $set: { pointsSpent: 20 } }); // e tem menos pontos que todos
+    await fulfil(world, roomId, A); // A pega B, que já tinha 4 pontos
     await endRound(world, roomId);
     expect((await player(B)).status).toBe('ALIVE');
     // Entre C (pego, −1) e D (0), sai C.
@@ -135,18 +133,15 @@ describe('fim da rodada', () => {
     expect((await player(D)).status).toBe('ALIVE');
   });
 
-  it('se todos cumprem, ninguém sai e a próxima rodada começa na hora', async () => {
-    const { roomId, p } = await startGame(world, 3);
+  it('mesmo se todos cumprirem, sai quem tem menos pontos, e só quando o tempo acaba', async () => {
+    const { roomId, p } = await startGame(world, 4);
     for (const x of p) await fulfil(world, roomId, x);
-    const { roundEndsAt } = await room(roomId);
-    expect(roundEndsAt > world.clock()).toBe(true);
     await world.engine.tick(roomId);
-    const r = await room(roomId);
+    expect(await room(roomId)).toMatchObject({ round: 1 }); // ainda dá para fazer mais
+    const r = await endRound(world, roomId);
     expect(r.round).toBe(2);
-    expect(r.rounds[0]).toMatchObject({ out: false });
-    expect(r.rounds[0].loserId).toBeUndefined();
+    expect(r.rounds[0].out).toBe(true);
     expect(await alive(roomId)).toBe(3);
-    expect((await noticesTo(p[0], 'ROUND'))[0].text).toContain('Ninguém saiu');
   });
 
   it('empate se resolve por sorteio, e continua saindo só uma pessoa', async () => {
@@ -216,7 +211,7 @@ describe('fim da rodada', () => {
     expect(r.round).toBe(2);
     expect(r.rounds).toHaveLength(1);
     expect(sameId(r.rounds[0].loserId, ghosts[0]._id)).toBe(true);
-    expect((await circleOfAlive(roomId)).closed).toBe(true);
+    expect(await withoutTarget(roomId)).toEqual([]);
     expect(await GameEvent.countDocuments({ roomId, type: 'ROUND' })).toBe(1);
   });
 
@@ -251,23 +246,22 @@ describe('vidas', () => {
     expect(await alive(roomId)).toBe(3);
   });
 
-  it('sair do jogo tira na hora, e o círculo se fecha no meio da rodada', async () => {
+  it('sair do jogo tira na hora, e ninguém fica sem alvo no meio da rodada', async () => {
     const { roomId, p } = await startGame(world, 5, { settings: { lives: 3 } });
     await fulfil(world, roomId, p[0]);
     await world.engine.leave(p[1]);
     expect((await player(p[1])).status).toBe('ELIMINATED_WO');
-    const a = await viewOf(world, roomId, p[0]);
-    expect(a.round.safe).toBe(true); // a proteção não se perde
-    expect(sameId((await player(p[0])).targetId, p[2])).toBe(true);
-    expect((await circleOfAlive(roomId)).closed).toBe(true);
+    expect((await viewOf(world, roomId, p[0])).me.points).toBe(4); // os pontos não se perdem
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 });
 
 describe('fim da partida', () => {
-  it('os dois últimos: quem cumpre vence quando o relógio zera', async () => {
+  it('os dois últimos: quem tem mais pontos vence quando o relógio zera', async () => {
     const { roomId, p } = await startGame(world, 3);
     const third = await knockOut(world, roomId, p[0]);
     const [x, y] = await circleOrder(roomId);
+    await Player.updateOne({ _id: y._id }, { $set: { microDone: 0, killPoints: 0 } });
     await fulfil(world, roomId, x._id);
     expect((await room(roomId)).status).toBe('ACTIVE'); // o outro ainda pode cumprir
     const r = await endRound(world, roomId);

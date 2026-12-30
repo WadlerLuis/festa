@@ -16,7 +16,6 @@ beforeAll(async () => {
       mongoUri: inject('mongoUri'),
       mongoDbName: 't_http',
       timezone: 'America/Cuiaba',
-      discreetCity: 'Cuiabá',
       schedulerIntervalMs: 5000,
       debugKey: 'chave-de-teste',
       whatsapp: { mock: true },

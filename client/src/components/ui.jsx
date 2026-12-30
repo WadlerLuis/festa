@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 export const cx = (...parts) => parts.filter(Boolean).join(' ');
@@ -56,6 +56,22 @@ export function Card({ className, children, ...rest }) {
   return (
     <section {...rest} className={cx('rounded-2xl bg-panel p-5', className)}>
       {children}
+    </section>
+  );
+}
+
+/** Cartão minimizado: uma linha com o essencial, e o resto só se a pessoa tocar. */
+export function Fold({ icon: Icon, title, status, tone = 'text-muted', children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="rounded-2xl bg-panel">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-14 w-full items-center gap-3 px-5 text-left">
+        <Icon className="size-5 shrink-0 text-muted" aria-hidden />
+        <span className="font-semibold whitespace-nowrap">{title}</span>
+        <span className={cx('min-w-0 flex-1 truncate text-right text-sm', tone)}>{status}</span>
+        <ChevronDown className={cx('size-5 shrink-0 text-muted transition', open && 'rotate-180')} aria-hidden />
+      </button>
+      {open && <div className="rise px-5 pb-5">{children}</div>}
     </section>
   );
 }

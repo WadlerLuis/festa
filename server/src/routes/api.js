@@ -53,7 +53,7 @@ export function createApi({ engine, whatsapp, push, config, clock }) {
 
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/config', (_req, res) =>
-    res.json({ appName: config.appName, baseUrl: config.appBaseUrl, city: config.discreetCity, timezone: config.timezone, pushKey: push.publicKey }),
+    res.json({ appName: config.appName, baseUrl: config.appBaseUrl, timezone: config.timezone, pushKey: push.publicKey }),
   );
 
   /* Entrada */
@@ -125,17 +125,17 @@ export function createApi({ engine, whatsapp, push, config, clock }) {
 
   act.post('/onboarded', command((me) => engine.markOnboarded(me)));
   act.post('/kill/claim', command((me, { mission }) => engine.claimKill(me, mission)));
-  act.post('/kill/respond', command((me, { action }) => engine.respond(me, action)));
-  act.post('/kill/proof', command((me, { text }) => engine.submitProof(me, text)));
-  act.post('/kill/retreat', command((me) => engine.retreat(me)));
-  act.post('/kill/verdict', command((me, { action }) => engine.verdict(me, action)));
+  act.post('/kill/respond', command((me, { action, mission }) => engine.respond(me, action, mission)));
+  act.post('/kill/proof', command((me, { text, mission }) => engine.submitProof(me, text, mission)));
+  act.post('/kill/retreat', command((me, { mission }) => engine.retreat(me, mission)));
+  act.post('/kill/verdict', command((me, { action, mission }) => engine.verdict(me, action, mission)));
 
   act.post('/ability/swap', command((me) => engine.swapMission(me)));
   act.post('/ability/radar', command((me) => engine.useRadar(me)));
   act.post('/ability/alarm', command((me, { playerId }) => engine.alarm(me, playerId)));
   act.post('/ability/mark-hint', command((me) => engine.useMarkHint(me)));
 
-  act.post('/micro/complete', command((me) => engine.completeMicro(me)));
+  act.post('/micro/complete', command((me, { mission }) => engine.completeMicro(me, mission)));
   act.post('/reward', command((me, { reward }) => engine.redeem(me, reward)));
   act.post('/haunt', command((me) => engine.haunt(me)));
   act.post('/vote', command((me, { playerId }) => engine.vote(me, playerId)));

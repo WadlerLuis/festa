@@ -26,6 +26,7 @@ describe('avisos por WhatsApp', () => {
     await e.respond(p[1], 'CONTEST');
     await e.submitProof(p[0], 'Foi na cozinha, perto da geladeira');
     await e.verdict(p[1], 'OATH');
+    await Player.updateOne({ _id: p[2] }, { $set: { targetId: p[3] } });
     await strike(world, roomId, p[2]); // bate no escudo
     await strike(world, roomId, p[4]);
     await e.respond(p[5], 'ACCEPT');
@@ -34,7 +35,7 @@ describe('avisos por WhatsApp', () => {
       world.clock.advance(20 * MIN);
       await e.tick(roomId);
       // Alguém cumpre uma missão de vez em quando, para as rodadas andarem.
-      const [x] = await Player.find({ roomId, status: 'ALIVE', cooldownUntil: { $exists: false } }).lean();
+      const [x] = await Player.find({ roomId, status: 'ALIVE' }).lean();
       if (x && i % 8 === 0) await e.claimKill(x._id).catch(() => {});
     }
     expect((await room(roomId)).status).toBe('FINISHED');

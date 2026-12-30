@@ -1,7 +1,7 @@
 /** Dossiê Final: só existe depois do fim da partida, quando não há mais segredo. */
 import { ATTEMPT } from './attemptMachine.js';
 import { ELIMINATION_REASON } from './constants.js';
-import { pointsOf } from './points.js';
+import { missionPoints, pointsOf } from './points.js';
 
 const id = (x) => (x ? String(x._id ?? x) : null);
 
@@ -22,7 +22,7 @@ function best(players, score) {
 }
 
 /** `role` é o último papel que a pessoa teve. */
-const summary = (p) => ({ id: id(p), name: p.realName, role: p.role, kills: p.kills, points: pointsOf(p) });
+const summary = (p) => ({ id: id(p), name: p.realName, role: p.role, kills: p.kills, micros: p.microDone, points: pointsOf(p) });
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -44,6 +44,7 @@ export function buildDossier({ room, players, attempts, oaths }) {
       hunterName: name(a.hunterId),
       victimName: name(a.victimId),
       missionText: a.missionText,
+      points: missionPoints(a),
       disputed: a.disputed,
     }));
   const rounds = room.rounds.map((r) => ({
@@ -91,7 +92,7 @@ export function buildDossier({ room, players, attempts, oaths }) {
   const add = (key, title, found, reason) => found && badges.push({ key, title, name: found.p.realName, reason: reason(found.value) });
   add('HUNTER', 'Caçador Implacável', best(everyone, (p) => p.kills), (n) => `Cumpriu ${plural(n, 'missão', 'missões')}`);
   add('LUCKY', 'Sobrevivente Sortudo', best(everyone, (p) => escapes.get(id(p)) ?? 0), (n) => `Escapou ${plural(n, 'vez', 'vezes')}`);
-  add('CAMOUFLAGE', 'Rei da Camuflagem', best(everyone, (p) => p.microDone), (n) => plural(n, 'micro-missão cumprida', 'micro-missões cumpridas'));
+  add('CAMOUFLAGE', 'Rei da Camuflagem', best(everyone, (p) => p.microDone), (n) => plural(n, 'missão secundária', 'missões secundárias'));
 
   return {
     winnerName: name(room.winnerId),

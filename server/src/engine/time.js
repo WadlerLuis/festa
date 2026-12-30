@@ -128,6 +128,12 @@ export function buildSchedule(startedAt, endsAt) {
   };
 }
 
+/** Quando as missões param de valer. O resto do tempo é para conferir e anunciar. */
+export const playEndsAt = (room) => new Date(room.endsAt - RULES.PLAY_ENDS_BEFORE_MS);
+
+/** Último instante para responder às missões marcadas no fim. */
+export const decideAt = (room) => new Date(room.endsAt - RULES.DECIDE_BEFORE_END_MS);
+
 /** Fim sugerido para uma sala nova: 32 h à frente, arredondado para a hora cheia. */
 export const defaultEnd = (now) => new Date(Math.ceil((now.getTime() + RULES.DEFAULT_DURATION_MS) / HOUR) * HOUR);
 

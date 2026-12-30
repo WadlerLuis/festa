@@ -5,18 +5,18 @@
  *  - a vítima recebe só como foi pega, nunca nada sobre o caçador;
  *  - a lista de nomes da sala é do lobby. Depois do sorteio, só vai para quem
  *    precisa escolher alguém (anfitrião e Sabotador), e sem dizer quem está vivo;
- *  - só fantasmas sabem quem são os outros fantasmas, e só o desempate mostra os
- *    vivos.
+ *  - só fantasmas sabem quem são os outros fantasmas. O desempate mostra só quem
+ *    empatou em primeiro.
  */
 import { createHash } from 'node:crypto';
 import { EliminationAttempt, GameEvent, MicroMission, OathLog, Player, PushDevice, Room, Vote } from '../models/index.js';
-import { ATTEMPT } from './attemptMachine.js';
+import { ATTEMPT, firstDue } from './attemptMachine.js';
 import { MIN, PLAYER_STATUS, ROLE, ROOM_STATUS, RULES } from './constants.js';
 import { loadDelivery } from './delivery.js';
 import { buildDossier } from './dossier.js';
 import { BROADCAST } from './messages.js';
 import { pointsOf } from './points.js';
-import { awakeBetween, isSleeping, roundLength } from './time.js';
+import { awakeBetween, isSleeping, playEndsAt, roundLength } from './time.js';
 
 const id = (x) => (x ? String(x._id ?? x) : null);
 // O id interno de um aviso diz de onde ele veio (micro-missão ou falso alarme).
@@ -32,7 +32,7 @@ export async function loadSnapshot(roomId, now) {
     GameEvent.find({ roomId }).sort({ at: -1, _id: -1 }).limit(60).lean(),
     EliminationAttempt.find(finished ? { roomId } : { roomId, open: true }).sort({ _id: 1 }).lean(),
     MicroMission.find({ roomId, status: 'ACTIVE' }).lean(),
-    room.tiebreakActive ? Vote.find({ roomId }).lean() : [],
+    room.voteCandidates?.length ? Vote.find({ roomId }).lean() : [],
     finished ? OathLog.find({ roomId }).sort({ timestamp: 1 }).lean() : [],
     room.status === ROOM_STATUS.LOBBY ? null : loadDelivery(roomId),
     PushDevice.distinct('playerId', { roomId }),
@@ -54,11 +54,12 @@ export async function loadSnapshot(roomId, now) {
 function screenFor(room, me, asVictim, asHunter) {
   if (room.status === ROOM_STATUS.LOBBY) return 'LOBBY';
   if (room.status === ROOM_STATUS.FINISHED) return 'DOSSIER';
+  if (room.voteCandidates?.length && me.status !== ELIMINATED_WO) return 'VOTE';
   if (me.status !== ALIVE) return 'GHOST';
   if (!me.onboardedAt) return 'ONBOARDING';
   if (asVictim?.state === ATTEMPT.AWAITING_VICTIM_RESPONSE) return 'VICTIM_ALERT';
   if (asVictim?.state === ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT) return 'VICTIM_VERDICT';
-  if (asHunter?.state === ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF) return 'HUNTER_PROOF';
+  if (asHunter) return 'HUNTER_PROOF';
   return 'DASHBOARD';
 }
 
@@ -67,20 +68,26 @@ function screenFor(room, me, asVictim, asHunter) {
  * antes, contaria que alguém acabou de marcar uma missão.
  */
 function roundFor(room, players, me, now) {
-  const exposed = players.filter((p) => p.status === ALIVE && p.safeRound !== room.round);
-  const over = Boolean(room.roundClockOn && room.roundEndsAt <= now);
-  const atRisk = room.roundClockOn && exposed.includes(me);
+  const alive = players.filter((p) => p.status === ALIVE);
   return {
     number: room.round,
     startedAt: room.roundStartedAt,
     clockAt: room.roundClockOn ? room.roundClockAt : null,
     endsAt: room.roundClockOn ? room.roundEndsAt : null,
-    over,
-    safe: me.status === ALIVE && me.safeRound === room.round,
-    // Ninguém exposto tem menos pontos: se acabasse agora, poderia ser esta pessoa.
-    lowest: Boolean(atRisk) && exposed.every((p) => pointsOf(p) >= pointsOf(me)),
+    over: Boolean(room.roundClockOn && room.roundEndsAt <= now),
+    // Ninguém tem menos pontos: se acabasse agora, poderia ser esta pessoa.
+    lowest: Boolean(room.roundClockOn) && alive.includes(me) && alive.every((p) => pointsOf(p) >= pointsOf(me)),
   };
 }
+
+/** De onde vêm os pontos, para a pessoa poder conferir a conta. */
+const scoreFor = (me) => ({
+  missions: me.kills,
+  missionPoints: me.killPoints ?? me.kills * RULES.POINTS.KILL,
+  micros: me.microDone,
+  caught: me.caught ?? 0,
+  spent: me.pointsSpent ?? 0,
+});
 
 /** No lobby: quantas rodadas cabem e de quanto tempo, com quem já entrou. */
 function forecast(room, count, now) {
@@ -119,12 +126,16 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
   const active = room.status === ROOM_STATUS.ACTIVE;
   const alive = active && me.status === ALIVE;
   const isHost = id(room.hostPlayerId) === id(me);
-  const asHunter = (alive && snapshot.attempts.find((a) => a.open && id(a.hunterId) === id(me))) || null;
-  // PENDING_DELAY fica de fora: a vítima não pode nem desconfiar do delay.
+  const voting = active && room.voteCandidates?.length > 0;
+  const open = alive ? snapshot.attempts.filter((a) => a.open) : [];
+  const claims = open.filter((a) => id(a.hunterId) === id(me));
+  const asHunter = firstDue(claims, [ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF]);
+  // PENDING_DELAY fica de fora: a vítima não pode nem desconfiar do delay. E o que
+  // precisa de resposta vem antes do que só está em análise.
+  const against = open.filter((a) => id(a.victimId) === id(me));
   const asVictim =
-    (alive &&
-      snapshot.attempts.find((a) => a.open && id(a.victimId) === id(me) && a.state !== ATTEMPT.PENDING_DELAY)) ||
-    null;
+    firstDue(against, [ATTEMPT.AWAITING_VICTIM_RESPONSE, ATTEMPT.DISPUTE_AWAITING_VICTIM_VERDICT]) ??
+    firstDue(against, [ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF]);
   const target = (alive && players.find((p) => id(p) === id(me.targetId))) || null;
   const micro = (alive && snapshot.micros.find((m) => id(m.playerId) === id(me))) || null;
   const picksPeople = isHost || (alive && me.role === ROLE.SABOTEUR && me.abilityCharges > 0);
@@ -144,8 +155,11 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
       startedAt: room.startedAt ?? null,
       accelerationAt: room.accelerationAt ?? null,
       suddenDeathAt: room.suddenDeathAt ?? null,
-      tiebreakAt: room.tiebreakAt ?? null,
       endsAt: room.endsAt ?? null,
+      // O relógio que os jogadores veem zera quando as missões param de valer.
+      playEndsAt: room.endsAt ? playEndsAt(room) : null,
+      closing: active && now >= playEndsAt(room),
+      finalStretch: active && room.tiebreakActive,
       nextRolesAt: (alive && room.nextRolesAt) || null,
       sleeping: active && isSleeping(now, room.settings, room.timezone),
       minPlayers: RULES.MIN_PLAYERS,
@@ -167,9 +181,8 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
       oathsRemaining: me.oathsRemaining,
       kills: me.kills,
       marked: Boolean(me.markedAt),
-      cooldownUntil: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownUntil : null,
-      cooldownReason: me.cooldownUntil && me.cooldownUntil > now ? me.cooldownReason : null,
       points: pointsOf(me),
+      score: scoreFor(me),
       rewardCost: RULES.REWARD_COST,
       hints: me.hints.map(({ id: hintId, kind, title, text, at }) => ({ id: hintId, kind, title, text, at })).reverse(),
     },
@@ -195,12 +208,11 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
       hintAvailable: Boolean(target.markedAt) && !target.markHintUsed,
     };
     view.mission = me.mission ? { text: me.mission.text, freeSwap: Boolean(me.mission.freeSwap) } : null;
-    view.missionDueAt = me.missionDueAt ?? null;
-    view.hunting = asHunter && {
-      state: asHunter.state,
-      missionText: asHunter.missionText,
-      deadlineAt: asHunter.state === ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF ? asHunter.deadlineAt : null,
-    };
+    const nameOf = (a) => players.find((p) => id(p) === id(a.victimId))?.realName;
+    // Marcadas e ainda sem resposta. O valor só aparece na confirmação: antes, ele
+    // contaria se mais alguém já marcou nesta rodada.
+    view.waiting = claims.map((a) => ({ id: opaque(id(a)), targetName: nameOf(a), missionText: a.missionText }));
+    view.proof = asHunter && { targetName: nameOf(asHunter), missionText: asHunter.missionText, deadlineAt: asHunter.deadlineAt };
     view.accused = asVictim && {
       state: asVictim.state,
       missionText: asVictim.missionText,
@@ -218,13 +230,17 @@ export function projectFor(snapshot, playerId, { appName, whatsappMode = 'ON' })
     };
   }
 
-  if (active && room.tiebreakActive) {
-    view.tiebreak = {
-      votingEndsAt: room.votingEndsAt,
-      canVote: me.status !== ELIMINATED_WO,
-      candidates: players.filter((p) => p.status === ALIVE).map((p) => ({ id: id(p), name: p.realName, isMe: p === me })),
+  if (voting && me.status !== ELIMINATED_WO) {
+    const running = room.voteCandidates.map(id);
+    const inIt = (p) => running.includes(id(p)) && p.status === ALIVE;
+    const voters = players.filter((p) => p.status !== ELIMINATED_WO && !inIt(p)).map(id);
+    view.vote = {
+      endsAt: room.votingEndsAt,
+      candidates: players.filter(inIt).map((p) => ({ id: id(p), name: p.realName, isMe: p === me })),
+      canVote: !inIt(me),
       myVote: id(snapshot.votes.find((v) => id(v.voterId) === id(me))?.candidateId),
-      votesCast: snapshot.votes.length,
+      votesCast: snapshot.votes.filter((v) => voters.includes(id(v.voterId))).length,
+      voters: voters.length,
     };
   }
 

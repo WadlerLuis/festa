@@ -51,10 +51,10 @@ describe('missões', () => {
   it('há missões diferentes de sobra, até para a sala cheia', () => {
     const count = (c) => missionsSeed.filter((m) => m.category === c).length;
     expect(count('WARMUP')).toBeGreaterThanOrEqual(RULES.MAX_PLAYERS);
-    // Micro-missões não se repetem nem na partida com mais ondas.
+    // Missões secundárias não se repetem nem na partida com mais ondas.
     expect(count('MICRO')).toBeGreaterThanOrEqual(1 / RULES.MICRO_INTERVAL_FRACTION / 0.75);
-    expect(count('ACCELERATION')).toBeGreaterThanOrEqual(45);
-    expect(count('SUDDEN_DEATH')).toBeGreaterThanOrEqual(30);
+    expect(count('ACCELERATION')).toBeGreaterThanOrEqual(80);
+    expect(count('SUDDEN_DEATH')).toBeGreaterThanOrEqual(60);
   });
 
   it('com 60 pessoas, ninguém começa com a missão de outro', async () => {
@@ -132,7 +132,7 @@ describe('falha do banco', () => {
     world.clock.set((await room(roomId)).roundEndsAt);
 
     const { save } = Player.prototype;
-    // Falha na hora a de quem está protegido. As outras, com a de quem perde a vida, demoram.
+    // Falha na hora a de quem tem mais pontos. As outras, com a de quem perde a vida, demoram.
     const spy = vi.spyOn(Player.prototype, 'save').mockImplementation(async function flaky(...args) {
       if (sameId(this._id, p[0])) throw new Error('banco fora do ar');
       await new Promise((r) => setTimeout(r, 150));

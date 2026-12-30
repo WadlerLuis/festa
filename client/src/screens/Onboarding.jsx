@@ -1,24 +1,24 @@
-import { AlarmClock, ArrowRight, DoorOpen, EyeOff, Fingerprint, Hourglass, ShieldCheck } from 'lucide-react';
+import { AlarmClock, ArrowRight, Crosshair, DoorOpen, EyeOff, Fingerprint, Repeat, Scale, Trophy, VenetianMask } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { RoleIcon, RoleList } from '../components/Roles.jsx';
 import { Button, Hold, cx } from '../components/ui.jsx';
 import { ROLES, exitLabel, livesLabel, useGameContext } from '../lib/format.js';
 
 const SLIDES = [
-  { title: 'Todos formam um círculo', text: 'Você caça uma pessoa, e outra pessoa caça você. Ninguém sabe quem é quem.', art: 'circle' },
-  { title: 'Cumpra a missão sem ser notado', text: 'Sua missão é fazer o alvo agir sem desconfiar. Conseguiu? Marque no app. A pessoa só é avisada minutos depois.', art: 'mission' },
-  { title: 'O jogo é em rodadas', text: (lives) => `A cada rodada, só 1 pessoa ${exitLabel(lives)}, no máximo. Depois, todos recebem um alvo e uma missão novos.`, art: 'round' },
-  { title: 'Pontos te seguram no jogo', text: 'Eles também compram uma dica do que evitar, como “Cuidado com a tecnologia”. Mas quem gasta fica mais perto da saída.', art: 'points' },
+  { title: 'Todo mundo caça alguém', text: 'Você tem um alvo secreto, e alguém tem você como alvo. Ninguém sabe quem é quem.', art: 'hunt' },
+  { title: 'Cumpra a missão sem ser notado', text: 'Sua missão é fazer o alvo agir sem desconfiar. Conseguiu? Marque no app e já receba outra missão, com outra pessoa. O alvo só é avisado minutos depois.', art: 'mission' },
+  { title: 'O jogo é em rodadas', text: (lives) => `No fim de cada rodada, quem tiver menos pontos ${exitLabel(lives)}. É sempre 1 pessoa só.`, art: 'round' },
+  { title: 'Faça pontos, e rápido', text: 'Quem cumpre primeiro ganha mais. Dá para gastar pontos em ajuda, mas quem fica com menos sai.', art: 'points' },
   { title: 'Você tem um papel secreto', text: 'Cada papel tem um poder. De tempos em tempos, os papéis mudam.', art: 'roles' },
   { title: 'Pego? Aceite ou conteste', text: 'Você vê como te pegaram, nunca quem foi. Se for mentira, conteste: o caçador precisa provar. E cada um tem 1 Juramento no jogo inteiro.', art: 'dispute' },
-  { title: 'O último do círculo vence', text: (lives) => `Você começa com ${livesLabel(lives)}. Quem sai vira fantasma e assombra os vivos. No fim, o Dossiê revela tudo.`, art: 'last' },
+  { title: 'Quem vence?', text: (lives) => `Quem sobrar por último, ou quem tiver mais pontos quando o tempo acabar. Você começa com ${livesLabel(lives)}. Quem sai vira fantasma e assombra os vivos.`, art: 'last' },
 ];
 
 const STEPS = [
-  [Hourglass, 'Começa sem relógio', 'Cumpra a sua missão com calma.'],
-  [AlarmClock, 'Alguém cumpriu? O relógio corre', 'Quem ainda não cumpriu tem até ele zerar.'],
-  [ShieldCheck, 'Cumpriu? Está protegido', 'Não sai nesta rodada, nem se for pego.'],
-  [DoorOpen, 'Zerou? Sai quem tem menos pontos', 'Só entre quem não cumpriu a missão.'],
+  [Trophy, 'Cumpriu primeiro? Ganha mais', 'A 1ª missão da rodada vale 4 pontos.'],
+  [AlarmClock, 'O tempo da rodada começa', 'Ele só corre depois da primeira missão.'],
+  [Repeat, 'Cumpra quantas conseguir', 'Cada uma é com uma pessoa diferente.'],
+  [DoorOpen, 'Acabou? Sai quem tem menos pontos', 'Depois começa outra rodada.'],
 ];
 
 function Steps() {
@@ -39,34 +39,25 @@ function Steps() {
   );
 }
 
-const DOTS = Array.from({ length: 8 }, (_, i) => {
-  const a = (i / 8) * 2 * Math.PI - Math.PI / 2;
-  return [50 + 34 * Math.cos(a), 50 + 34 * Math.sin(a)];
-});
-// Quais pontos do círculo aparecem em cada cena, e com que cor.
+/** Um desenho grande e simples por página. */
 const SCENES = {
-  circle: () => 'var(--color-text)',
-  mission: (i) => ({ 0: 'var(--color-cyan)', 1: 'var(--color-text)' })[i] ?? 'var(--color-line)',
-  dispute: (i) => ({ 0: 'var(--color-line)', 1: 'var(--color-red)' })[i] ?? 'var(--color-line)',
-  last: (i) => (i === 0 ? 'var(--color-cyan)' : null),
+  hunt: [Crosshair, 'text-cyan'],
+  mission: [VenetianMask, 'text-cyan'],
+  dispute: [Scale, 'text-red'],
+  last: [Trophy, 'text-amber'],
 };
 
 function Art({ scene }) {
-  const color = SCENES[scene];
-  return (
-    <svg viewBox="0 0 100 100" className="mx-auto size-56" aria-hidden>
-      <circle cx="50" cy="50" r="34" fill="none" stroke="var(--color-line)" strokeWidth="0.8" strokeDasharray="1.5 3" strokeLinecap="round" />
-      {scene === 'mission' && <path d="M50 16 A34 34 0 0 1 74 26" fill="none" stroke="var(--color-cyan)" strokeWidth="2" />}
-      {scene === 'dispute' && <circle cx={DOTS[1][0]} cy={DOTS[1][1]} r="10" fill="none" stroke="var(--color-red)" strokeWidth="1.2" />}
-      {DOTS.map(([x, y], i) => color(i) && <circle key={i} cx={x} cy={y} r={scene === 'last' ? 8 : 5.5} fill={color(i)} />)}
-    </svg>
-  );
+  const [Icon, color] = SCENES[scene];
+  return <Icon className={cx('mx-auto size-36', color)} strokeWidth={1} aria-hidden />;
 }
 
 const PRICES = [
-  ['Cumprir a sua missão', '+2'],
-  ['Cumprir uma micro-missão', '+1'],
-  ['Ser pego antes de cumprir a sua', '−1'],
+  ['1ª missão da rodada', '+4'],
+  ['2ª missão da rodada', '+3'],
+  ['As outras missões', '+2'],
+  ['Missão secundária', '+1'],
+  ['Ser pego antes de cumprir uma', '−1'],
   ['Comprar dica ou troca de missão', '−2'],
 ];
 
@@ -110,7 +101,7 @@ function Reveal() {
           </div>
         )}
         <p className="rounded-xl bg-panel px-4 py-3 text-sm text-muted">
-          Alguém chegou perto? O <strong className="text-text">Modo Discreto</strong> vira uma tela de clima. Para voltar, segure 2s na temperatura.
+          Alvo e missão ficam escondidos na tela do jogo. Para rever, toque em <strong className="text-text">Mostrar</strong>, no olho.
         </p>
         <Button onClick={() => run('/onboarded')}>
           <EyeOff className="size-4" aria-hidden /> Entendi, esconder

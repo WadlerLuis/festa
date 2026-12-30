@@ -2,37 +2,21 @@ import { Drama } from 'lucide-react';
 import { DeliveryAlert } from '../components/Delivery.jsx';
 import { LogPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
-import { Tiebreak } from '../components/Tiebreak.jsx';
 import { TopBar } from '../components/TopBar.jsx';
 import { Button, Card } from '../components/ui.jsx';
 import { useGameContext } from '../lib/format.js';
 
 export function Ghost() {
   const { state, run } = useGameContext();
-  const { ghost, me, round } = state;
-  const quit = me.status === 'ELIMINATED_WO';
+  const { ghost, round } = state;
   return (
     <div className="page grayscale-25">
       <TopBar />
       <main className="space-y-4">
-        <p className="sticky top-20 z-10 rounded-xl bg-text px-4 py-3 text-center font-bold text-ink">
-          {quit ? 'VOCÊ SAIU DO JOGO. NÃO CONTE SEU ALVO PARA NINGUÉM' : 'VOCÊ FOI ELIMINADO — NÃO CONTE PARA NINGUÉM'}
-        </p>
         <DeliveryAlert />
-        <Tiebreak />
-        {!quit && (
-          <Card>
-            <p className="text-sm text-muted">Você é</p>
-            <h1 className="display text-4xl text-amber">Fantasma</h1>
-            <p className="mt-3 font-semibold">Seu poder: Assombrar</p>
-            <p className="text-sm text-muted">
-              Atrapalhe os vivos com as assombrações abaixo. Você não tem mais papel e não pode mais vencer.
-            </p>
-          </Card>
-        )}
         <Card className="text-center">
           <p className="display text-8xl">{ghost.survivors}</p>
-          <p className="text-muted">ainda vivos no círculo, na rodada {round.number}</p>
+          <p className="text-muted">ainda no jogo, na rodada {round.number}</p>
         </Card>
         <Card>
           <h2 className="display text-3xl">Assombre a festa</h2>

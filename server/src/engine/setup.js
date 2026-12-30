@@ -1,19 +1,34 @@
 /** Sorteios da partida: círculo de alvos e papéis. */
 import { ROLE } from './constants.js';
-import { shuffle } from './random.js';
+import { pick, shuffle } from './random.js';
+
+/**
+ * Próximo alvo de uma pessoa: nunca o último, se houver outro. Prefere quem ela
+ * caçou menos vezes e, entre esses, quem tem menos gente atrás.
+ */
+export function pickTarget(rng, { candidates, last, times, hunters }) {
+  const others = candidates.filter((x) => x !== last);
+  let pool = others.length ? others : candidates;
+  for (const cost of [times, hunters]) {
+    const lowest = Math.min(...pool.map(cost));
+    pool = pool.filter((x) => cost(x) === lowest);
+  }
+  return pick(rng, pool);
+}
 
 /**
  * Círculo fechado: cada id caça o próximo. Devolve Map(caçador -> alvo). Com
- * `previous` (id -> alvo anterior), evita repetir alvos sempre que possível.
+ * `previous` (id -> alvo anterior), evita repetir alvos sempre que possível, e
+ * `times(caçador, alvo)` faz preferir pares que ainda não aconteceram.
  */
-export function buildCircle(rng, ids, previous = new Map()) {
+export function buildCircle(rng, ids, previous = new Map(), times = () => 0) {
   let best;
   for (let i = 0; i < 40; i += 1) {
     const order = shuffle(rng, ids);
     const circle = new Map(order.map((id, j) => [id, order[(j + 1) % order.length]]));
-    const repeats = ids.filter((id) => circle.get(id) === previous.get(id)).length;
-    if (!best || repeats < best.repeats) best = { circle, repeats };
-    if (!repeats) break;
+    const cost = ids.reduce((sum, id) => sum + times(id, circle.get(id)) + (circle.get(id) === previous.get(id) ? 1000 : 0), 0);
+    if (!best || cost < best.cost) best = { circle, cost };
+    if (!cost) break;
   }
   return best.circle;
 }

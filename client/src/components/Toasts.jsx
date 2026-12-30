@@ -4,7 +4,7 @@ import { cx } from './ui.jsx';
 
 const SEEN_KEY = 'co.lastNotice';
 // Estes avisos já abrem uma tela inteira: repetir no topo só atrapalha.
-const HAS_OWN_SCREEN = new Set(['WELCOME', 'GAME_STARTED', 'VICTIM_ALERT', 'PROOF_REQUESTED', 'VERDICT_REQUESTED', 'ELIMINATED', 'GAME_OVER']);
+const HAS_OWN_SCREEN = new Set(['WELCOME', 'GAME_STARTED', 'VICTIM_ALERT', 'PROOF_REQUESTED', 'VERDICT_REQUESTED', 'ELIMINATED', 'TIEBREAK', 'GAME_OVER']);
 
 export function Toasts({ flash, notices }) {
   const [queue, setQueue] = useState([]);
@@ -32,8 +32,9 @@ export function Toasts({ flash, notices }) {
     return () => clearTimeout(t);
   }, [first]);
 
+  // Embaixo, logo acima do menu: o topo é do tempo, do papel e dos pontos.
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-50 mx-auto flex max-w-120 flex-col gap-2 px-4">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 mx-auto flex max-w-120 flex-col gap-2 px-4">
       {queue.map((t) => (
         <button
           key={t.id}

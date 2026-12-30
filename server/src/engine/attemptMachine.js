@@ -15,8 +15,8 @@ export const ATTEMPT = Object.freeze({
   BLOCKED_BY_SHIELD: 'BLOCKED_BY_SHIELD',
   CANCELLED_BY_HUNTER: 'CANCELLED_BY_HUNTER',
   OVERTURNED_BY_OATH: 'OVERTURNED_BY_OATH',
-  // A tentativa perdeu o sentido: alguém saiu por W.O., o caçador morreu antes
-  // da confirmação ou a partida acabou.
+  // A tentativa perdeu o sentido: quem marcou saiu por W.O., ou a vítima saiu
+  // quando o caso esperava uma prova.
   VOIDED: 'VOIDED',
 });
 
@@ -73,6 +73,12 @@ export const OPEN_STATES = Object.freeze(
 );
 
 export const isOpen = (state) => OPEN_STATES.includes(state);
+
+/** De uma lista, a tentativa em um destes estados com o prazo mais curto. */
+export const firstDue = (attempts, states, seen) =>
+  attempts
+    .filter((a) => states.includes(a.state) && (seen === undefined || a.missionText === seen))
+    .sort((a, b) => a.deadlineAt - b.deadlineAt)[0] ?? null;
 
 export const canTransition = (state, event) => Boolean(TRANSITIONS[state]?.[event]);
 

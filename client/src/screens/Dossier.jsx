@@ -12,6 +12,11 @@ const OUTCOME = {
   RETREATED: ['Caçador recuou', 'cyan'],
   VOIDED: ['Caso arquivado', 'muted'],
 };
+const WIN = {
+  LAST_STANDING: 'foi a última pessoa a sobrar',
+  POINTS: 'terminou com mais pontos',
+  TIEBREAK_VOTE: 'empatou em 1º lugar e venceu no desempate',
+};
 const HEIGHT = { 1: 'h-32', 2: 'h-22', 3: 'h-16' };
 
 function Podium({ ranking }) {
@@ -44,6 +49,7 @@ function People({ list }) {
           <span className="tnum shrink-0 text-right text-sm text-muted">
             <span className="block">{pointsLabel(p.points)}</span>
             <span className="block">{p.kills === 1 ? '1 missão' : `${p.kills} missões`}</span>
+            {p.micros > 0 && <span className="block">{p.micros === 1 ? '1 secundária' : `${p.micros} secundárias`}</span>}
           </span>
         </li>
       ))}
@@ -56,7 +62,7 @@ function TimelineEntry({ e }) {
     return (
       <>
         <p>
-          <strong>{e.hunterName}</strong> pegou <strong>{e.victimName}</strong>
+          <strong>{e.hunterName}</strong> pegou <strong>{e.victimName}</strong> <span className="text-cyan">+{e.points}</span>
         </p>
         <p className="text-sm text-muted">{e.missionText}</p>
         {e.disputed && (
@@ -83,7 +89,7 @@ function TimelineEntry({ e }) {
   }
   return (
     <p>
-      <strong className="text-red">{e.victimName}</strong> {e.type === 'WO' ? 'saiu por W.O.' : 'não venceu a votação de desempate'}
+      <strong className="text-red">{e.victimName}</strong> {e.type === 'WO' ? 'saiu por W.O.' : 'chegou até o fim, mas não venceu'}
     </p>
   );
 }
@@ -97,7 +103,7 @@ export default function Dossier() {
       <header className="pt-4 text-center">
         <p className="text-muted">Dossiê Final da sala {state.room.code}</p>
         <h1 className="display mt-2 text-7xl break-words text-amber">{d.winnerName}</h1>
-        <p className="mt-2 text-lg">{d.winReason === 'TIEBREAK_VOTE' ? 'venceu na votação de desempate' : 'foi a última pessoa do círculo'}</p>
+        <p className="mt-2 text-lg">{WIN[d.winReason]}</p>
       </header>
 
       {d.ranking.length > 1 && (
@@ -174,7 +180,7 @@ export default function Dossier() {
 
       <Card>
         <h2 className="display text-3xl">Ranking dos ganhadores</h2>
-        <p className="mb-3 text-sm text-muted">Os últimos sobreviventes do círculo.</p>
+        <p className="mb-3 text-sm text-muted">Os últimos sobreviventes. Os pontos já descontam o que cada um gastou.</p>
         <People list={d.ranking} />
       </Card>
 

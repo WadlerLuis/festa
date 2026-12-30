@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ATTEMPT as S, EVENT as E, OPEN_STATES, canTransition, isOpen, nextState } from '../src/engine/attemptMachine.js';
 import { normalizeName, normalizeWhatsapp } from '../src/engine/normalize.js';
 import { seededRng } from '../src/engine/random.js';
-import { buildCircle, dealRoles } from '../src/engine/setup.js';
+import { buildCircle, dealRoles, pickTarget } from '../src/engine/setup.js';
 import { addAwakeTime, awakeBetween, buildSchedule, defaultEnd, isSleeping, phaseAt, roundLength } from '../src/engine/time.js';
 import { missionsSeed } from '../src/data/missionsSeed.js';
 
@@ -163,6 +163,15 @@ describe('sorteios', () => {
       expect(ids.filter((x) => next.get(x) === current.get(x))).toEqual([]);
       current = next;
     }
+  });
+
+  it('o próximo alvo é sempre outra pessoa, de preferência uma que ainda não caçou', () => {
+    const rng = seededRng(5);
+    const base = { candidates: ['a', 'b', 'c'], last: 'a', times: () => 0, hunters: () => 0 };
+    for (let i = 0; i < 30; i += 1) expect(pickTarget(rng, base)).not.toBe('a');
+    expect(pickTarget(rng, { ...base, times: (x) => (x === 'b' ? 2 : 1) })).toBe('c');
+    expect(pickTarget(rng, { ...base, hunters: (x) => (x === 'c' ? 1 : 0) })).toBe('b');
+    expect(pickTarget(rng, { ...base, candidates: ['a'] })).toBe('a'); // só restam dois
   });
 
   it.each([3, 4, 9, 22])('papéis de %i jogadores ficam balanceados', (n) => {

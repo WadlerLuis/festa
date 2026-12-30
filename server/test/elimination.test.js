@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EliminationAttempt, OathLog, Player } from '../src/models/index.js';
-import { HOUR, MIN, attemptBy, circleOfAlive, createWorld, messagesTo, noticesTo, player, room, sameId, startGame, strike, viewOf } from './helpers.js';
+import { HOUR, MIN, attemptBy, createWorld, messagesTo, noticesTo, player, room, sameId, startGame, strike, viewOf, withoutTarget } from './helpers.js';
 
 let world;
 beforeAll(async () => {
@@ -11,7 +11,7 @@ afterAll(() => world.close());
 const PROOF = 'Foi na cozinha, perto da geladeira';
 
 describe('missão cumprida', () => {
-  it('delay → alerta → aceitar: o caçador pontua e fica protegido, a vítima perde 1 ponto e continua viva', async () => {
+  it('delay → alerta → aceitar: o caçador pontua, a vítima perde 1 ponto e continua viva', async () => {
     const { roomId, p } = await startGame(world, 4);
     const [A, B] = p;
     const before = await player(A);
@@ -39,17 +39,14 @@ describe('missão cumprida', () => {
     expect(b).toMatchObject({ status: 'ALIVE', caught: 1, livesLeft: 1 });
     expect((await viewOf(world, roomId, B)).me.points).toBe(-1);
     expect((await noticesTo(B, 'CAUGHT'))[0].title).toContain('perdeu 1 ponto');
-    // O alvo é o mesmo até o fim da rodada, com outra missão.
-    expect(sameId(a.targetId, B)).toBe(true);
+    // Outra missão, contra outra pessoa.
+    expect(sameId(a.targetId, B)).toBe(false);
     expect(a.mission.key).not.toBe(before.mission.key);
     expect(a.kills).toBe(1);
-    expect(a.cooldownUntil - world.clock()).toBe(15 * MIN);
     const view = await viewOf(world, roomId, A);
-    expect(view.me.points).toBe(2);
-    expect(view.round.safe).toBe(true);
+    expect(view.me.points).toBe(4);
     expect(await noticesTo(A, 'MISSION_DONE')).toHaveLength(1);
-    expect(await circleOfAlive(roomId)).toEqual({ aliveCount: 4, closed: true });
-    await expect(world.engine.claimKill(A)).rejects.toMatchObject({ code: 'COOLDOWN' });
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 
   it('a vítima nunca recebe nada que identifique o caçador', async () => {
@@ -88,11 +85,63 @@ describe('missão cumprida', () => {
     expect((await noticesTo(p[1], 'CAUGHT'))[0].text).toContain('O tempo de resposta acabou');
   });
 
-  it('não aceita segunda tentativa nem cliques repetidos', async () => {
+  it('cliques repetidos marcam a missão uma vez só', async () => {
     const { p } = await startGame(world, 4);
-    const results = await Promise.allSettled([1, 2, 3].map(() => world.engine.claimKill(p[0])));
+    const { text } = (await player(p[0])).mission;
+    const results = await Promise.allSettled([1, 2, 3].map(() => world.engine.claimKill(p[0], text)));
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await EliminationAttempt.countDocuments({ hunterId: p[0] })).toBe(1);
+  });
+
+  it('a mesma missão não vale duas vezes se o servidor cair logo depois de marcar', async () => {
+    const { roomId, p } = await startGame(world, 5);
+    const before = await player(p[0]);
+    await world.engine.claimKill(p[0]);
+    // O que fica no banco se a marcação foi gravada e a próxima missão não.
+    const rollback = () => Player.updateOne({ _id: p[0] }, { $set: { mission: before.mission, targetId: before.targetId } });
+    await rollback();
+    await world.engine.claimKill(p[0], before.mission.text); // a pessoa toca de novo
+    expect(await EliminationAttempt.countDocuments({ hunterId: p[0] })).toBe(1);
+    expect((await player(p[0])).mission.key).not.toBe(before.mission.key);
+    await rollback();
+    await world.restart();
+    await world.engine.tick(roomId);
+    expect((await player(p[0])).mission.key).not.toBe(before.mission.key);
+  });
+
+  it('até 3 missões podem esperar resposta, cada uma com uma pessoa', async () => {
+    const { roomId, p } = await startGame(world, 6);
+    for (let i = 0; i < 3; i += 1) await world.engine.claimKill(p[0]);
+    await expect(world.engine.claimKill(p[0])).rejects.toMatchObject({ code: 'TOO_MANY_OPEN' });
+    const claims = await EliminationAttempt.find({ hunterId: p[0] }).lean();
+    expect(new Set(claims.map((a) => String(a.victimId))).size).toBe(3);
+    const { waiting } = await viewOf(world, roomId, p[0]);
+    expect(waiting).toHaveLength(3);
+    // O valor não aparece antes da hora: diria se mais alguém já marcou.
+    expect(JSON.stringify(waiting)).not.toContain('points');
+    world.clock.advance(6 * MIN);
+    await world.engine.tick(roomId);
+    await world.engine.respond(claims[1].victimId, 'ACCEPT');
+    await world.engine.claimKill(p[0]);
+  });
+
+  it('duas acusações contra a mesma pessoa são respondidas uma de cada vez', async () => {
+    const { roomId, p } = await startGame(world, 5);
+    const [A, B, C] = p;
+    await Player.updateOne({ _id: C }, { $set: { targetId: B } });
+    await world.engine.claimKill(A);
+    await strike(world, roomId, C);
+    const first = (await viewOf(world, roomId, B)).accused.missionText;
+    await world.engine.respond(B, 'ACCEPT', first);
+    // Um segundo toque atrasado não responde pela outra acusação.
+    await expect(world.engine.respond(B, 'ACCEPT', first)).rejects.toMatchObject({ code: 'STALE_STATE' });
+    const view = await viewOf(world, roomId, B);
+    expect(view.screen).toBe('VICTIM_ALERT');
+    expect(view.accused.missionText).not.toBe(first);
+    await world.engine.respond(B, 'ACCEPT', view.accused.missionText);
+    // Pego duas vezes na mesma rodada, perde 1 ponto só.
+    expect((await viewOf(world, roomId, B)).me).toMatchObject({ points: -1, score: { caught: 1 } });
+    expect(await EliminationAttempt.countDocuments({ roomId, state: 'CONFIRMED' })).toBe(2);
   });
 
   it('quem está sendo acusado responde antes de atacar', async () => {
@@ -112,13 +161,12 @@ describe('missão cumprida', () => {
     // A caçada de B não é anulada por ter sido pego.
     await world.engine.respond(C, 'ACCEPT');
     const b = await viewOf(world, roomId, B);
-    expect(b.me.points).toBe(2);
-    expect(b.round.safe).toBe(true);
+    expect(b.me.points).toBe(4); // foi a primeira da rodada
     expect((await noticesTo(B, 'MISSION_DONE'))[0].text).toContain('voltou');
     expect(await player(C)).toMatchObject({ status: 'ALIVE', caught: 1 });
   });
 
-  it('quem marca depois de ser marcado fica protegido, mas perde o ponto', async () => {
+  it('quem marca depois de ser marcado ganha os pontos, mas perde 1', async () => {
     const { roomId, p } = await startGame(world, 5);
     const [A, B, C] = p;
     await world.engine.claimKill(A);
@@ -129,19 +177,18 @@ describe('missão cumprida', () => {
     await strike(world, roomId, B);
     await world.engine.respond(C, 'ACCEPT');
     const b = await viewOf(world, roomId, B);
-    expect(b.me.points).toBe(1);
-    expect(b.round.safe).toBe(true);
+    expect(b.me.points).toBe(2); // +3 pela segunda da rodada, −1 por ter sido pego
   });
 
-  it('já protegido, ser pego de novo não tira nada', async () => {
+  it('quem já marcou a sua não perde nada ao ser pego', async () => {
     const { roomId, p } = await startGame(world, 5);
     const [A, B, C] = p;
     await strike(world, roomId, B);
     await world.engine.respond(C, 'ACCEPT');
     await strike(world, roomId, A);
     await world.engine.respond(B, 'ACCEPT');
-    expect((await viewOf(world, roomId, B)).me.points).toBe(2);
-    expect((await noticesTo(B, 'CAUGHT'))[0].title).toContain('não perdeu nada');
+    expect((await viewOf(world, roomId, B)).me.points).toBe(4);
+    expect((await noticesTo(B, 'CAUGHT'))[0].title).toContain('não perdeu ponto');
   });
 });
 
@@ -156,11 +203,9 @@ describe('escudo do Médico', () => {
     expect(b.abilityCharges).toBe(0);
     expect(await noticesTo(B, 'VICTIM_ALERT')).toHaveLength(0);
     expect(await noticesTo(A, 'SHIELD')).toHaveLength(1);
-    const a = await player(A);
-    expect(a.cooldownUntil - world.clock()).toBe(20 * MIN);
-    expect(sameId(a.targetId, B)).toBe(true);
+    expect((await viewOf(world, roomId, A)).me.points).toBe(0);
 
-    world.clock.advance(20 * MIN);
+    await Player.updateOne({ _id: A }, { $set: { targetId: B } });
     await strike(world, roomId, A);
     expect((await attemptBy(A)).state).toBe('AWAITING_VICTIM_RESPONSE');
     await world.engine.respond(B, 'ACCEPT');
@@ -170,7 +215,7 @@ describe('escudo do Médico', () => {
 });
 
 describe('contestação com recuo', () => {
-  it('caçador recua: 30 min de cooldown e a vítima segue viva sem saber quem foi', async () => {
+  it('caçador recua: a missão não vale, e a vítima segue viva sem saber quem foi', async () => {
     const { roomId, p, names } = await startGame(world, 4);
     const [A, B] = p;
     await strike(world, roomId, A);
@@ -180,22 +225,16 @@ describe('contestação com recuo', () => {
     expect((await viewOf(world, roomId, B)).screen).toBe('DASHBOARD');
     expect(await noticesTo(A, 'PROOF_REQUESTED')).toHaveLength(1);
 
-    const burned = (await player(A)).mission.key;
+    expect((await viewOf(world, roomId, A)).proof.targetName).toBe(names[1]);
+    const current = (await player(A)).mission.key;
     await world.engine.retreat(A);
     expect((await attemptBy(A)).state).toBe('CANCELLED_BY_HUNTER');
-    let a = await player(A);
-    expect(a.cooldownUntil - world.clock()).toBe(30 * MIN);
-    expect(a.mission).toBeUndefined();
+    // A missão atual, com outra pessoa, continua.
+    expect(await player(A)).toMatchObject({ kills: 0, mission: { key: current } });
     const b = await player(B);
     expect(b.status).toBe('ALIVE');
     expect(b.oathsRemaining).toBe(1);
     expect(JSON.stringify(b.notices)).not.toContain(names[0]);
-
-    world.clock.advance(30 * MIN);
-    await world.engine.tick(roomId);
-    a = await player(A);
-    expect(a.mission.key).not.toBe(burned);
-    expect(sameId(a.targetId, B)).toBe(true);
   });
 
   it('caçador que não responde a tempo recua automaticamente', async () => {
@@ -225,7 +264,6 @@ describe('contestação com Juramento', () => {
     expect(b.status).toBe('ALIVE');
     expect(b.oathsRemaining).toBe(0);
     expect(a.kills).toBe(0);
-    expect(a.cooldownUntil - world.clock()).toBe(20 * MIN);
     const logs = await OathLog.find({ roomId }).lean();
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({
@@ -236,11 +274,8 @@ describe('contestação com Juramento', () => {
       timestamp: world.clock(),
     });
 
-    world.clock.advance(20 * MIN);
-    await world.engine.tick(roomId);
-    expect((await player(A)).mission.key).not.toBe(mission.key);
-
     // Segunda contestação: sem Juramento, só resta aceitar.
+    await Player.updateOne({ _id: A }, { $set: { targetId: B } });
     await strike(world, roomId, A);
     await world.engine.respond(B, 'CONTEST');
     await world.engine.submitProof(A, PROOF);
@@ -278,34 +313,31 @@ describe('contestação com Juramento', () => {
 });
 
 describe('W.O.', () => {
-  it('quem caçava o desistente herda o alvo dele e recebe aviso', async () => {
+  it('quem caçava o desistente recebe outro alvo e um aviso', async () => {
     const { roomId, p } = await startGame(world, 4);
-    const [A, B, C] = p;
+    const [A, B] = p;
     const before = await player(A);
     await world.engine.leave(B);
     const [a, b] = [await player(A), await player(B)];
     expect(b.status).toBe('ELIMINATED_WO');
-    expect(sameId(a.targetId, C)).toBe(true);
     expect(a.mission.key).not.toBe(before.mission.key);
     expect(a.kills).toBe(0);
-    expect(a.cooldownUntil).toBeUndefined();
     const [notice] = await noticesTo(A, 'NEW_TARGET');
     expect(notice.title).toContain('saiu do jogo');
-    expect(await circleOfAlive(roomId)).toEqual({ aliveCount: 3, closed: true });
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 
-  it('anula tentativas em aberto dos dois lados', async () => {
+  it('quem cumpriu não perde os pontos porque o alvo foi embora; as marcações de quem saiu caem', async () => {
     const { roomId, p } = await startGame(world, 5);
     const [A, B, C] = p;
     await world.engine.claimKill(A);
     await strike(world, roomId, B);
     await world.engine.leave(B);
-    expect((await attemptBy(A)).state).toBe('VOIDED');
+    expect((await attemptBy(A)).state).toBe('CONFIRMED');
+    expect((await viewOf(world, roomId, A)).me).toMatchObject({ points: 4, kills: 1 });
     expect((await attemptBy(B)).state).toBe('VOIDED');
     expect((await viewOf(world, roomId, C)).screen).toBe('DASHBOARD');
-    // O caçador herdeiro já pode agir contra o novo alvo.
-    await world.engine.claimKill(A);
-    expect(sameId((await attemptBy(A)).victimId, C)).toBe(true);
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 
   it('remoção pelo anfitrião tem o mesmo efeito; outros jogadores não podem remover', async () => {
@@ -315,7 +347,7 @@ describe('W.O.', () => {
     await expect(world.engine.kick(other, victim)).rejects.toMatchObject({ code: 'NOT_HOST' });
     await world.engine.kick(hostId, victim);
     expect((await player(victim)).status).toBe('ELIMINATED_WO');
-    expect((await circleOfAlive(roomId)).closed).toBe(true);
+    expect(await withoutTarget(roomId)).toEqual([]);
   });
 
   it('saídas em sequência terminam com 1 vencedor', async () => {

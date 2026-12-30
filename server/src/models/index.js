@@ -47,7 +47,10 @@ const roomSchema = new Schema(
     tiebreakAt: Date,
     votingEndsAt: Date,
     endsAt: Date,
+    // Reta final: respostas rápidas.
     tiebreakActive: { type: Boolean, default: false },
+    // Quem empatou em primeiro lugar. Só existe enquanto a votação está aberta.
+    voteCandidates: { type: [{ type: ObjectId, ref: 'Player' }], default: [] },
 
     // Rodada atual. O relógio só ganha hora depois da primeira missão marcada, e
     // só aparece para os jogadores a partir de clockAt.
@@ -77,7 +80,7 @@ const roomSchema = new Schema(
 
     finishedAt: Date,
     winnerId: { type: ObjectId, ref: 'Player' },
-    winReason: { type: String, enum: ['LAST_STANDING', 'TIEBREAK_VOTE'] },
+    winReason: { type: String, enum: ['LAST_STANDING', 'POINTS', 'TIEBREAK_VOTE'] },
   },
   { timestamps: true },
 );
@@ -106,21 +109,18 @@ const playerSchema = new Schema(
     swapCharges: { type: Number, default: 0 },
     oathsRemaining: { type: Number, default: RULES.OATHS_PER_PLAYER },
 
-    // Quem morre mantém o targetId: é por ele que o círculo se refecha.
     targetId: { type: ObjectId, ref: 'Player' },
+    // Todos os alvos que já teve, para a próxima missão ser sempre contra outra pessoa.
+    targetHistory: { type: [String], default: [] },
     mission: currentMissionSchema,
-    missionDueAt: Date,
     missionHistory: { type: [String], default: [] },
-    cooldownUntil: Date,
-    cooldownReason: String,
 
     livesLeft: { type: Number, default: 0 },
     // Rodadas em que esta pessoa perdeu uma vida.
     lostRounds: { type: [Number], default: [] },
-    // Última rodada em que cumpriu a missão: nela, não pode perder vida.
-    safeRound: { type: Number, default: 0 },
-    // Missões cumpridas, com confirmação, e vezes em que foi pego desprotegido.
+    // Missões confirmadas, os pontos delas e as rodadas em que foi pego.
     kills: { type: Number, default: 0 },
+    killPoints: Number,
     caught: { type: Number, default: 0 },
     lastKillAt: Date,
     markedAt: Date,
@@ -157,10 +157,12 @@ const attemptSchema = new Schema(
     claimedAt: { type: Date, required: true },
     missionKey: String,
     missionText: { type: String, required: true },
+    // Quanto vale se for confirmada: quem marca primeiro na rodada ganha mais.
+    points: Number,
     state: { type: String, enum: values(ATTEMPT), default: ATTEMPT.PENDING_DELAY },
     open: { type: Boolean, default: true },
     // Um estado final só vira "settled" depois que todos os efeitos (pontos,
-    // proteção, cooldown, avisos) foram gravados. O scheduler retoma os pendentes.
+    // avisos) foram gravados. O scheduler retoma os pendentes.
     settled: { type: Boolean, default: false },
     triggerAt: { type: Date, required: true },
     deadlineAt: Date,
@@ -171,9 +173,6 @@ const attemptSchema = new Schema(
   },
   { timestamps: true },
 );
-// O banco garante no máximo uma tentativa aberta por caçador e por vítima.
-attemptSchema.index({ hunterId: 1 }, { unique: true, partialFilterExpression: { open: true }, name: 'one_open_per_hunter' });
-attemptSchema.index({ victimId: 1 }, { unique: true, partialFilterExpression: { open: true }, name: 'one_open_per_victim' });
 attemptSchema.index({ roomId: 1, settled: 1 });
 attemptSchema.index({ roomId: 1, round: 1 });
 

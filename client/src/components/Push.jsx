@@ -32,7 +32,7 @@ function InstallSteps() {
   );
 }
 
-function Enable() {
+function Enable({ compact }) {
   const { push, flash } = useGameContext();
   const enable = () =>
     push.enable().catch((err) => {
@@ -41,8 +41,8 @@ function Enable() {
       flash({ id: Date.now(), title, tone: 'red' });
     });
   return (
-    <Button className="mt-4" onClick={enable}>
-      <Bell className="size-4" aria-hidden /> Ativar avisos
+    <Button variant={compact ? 'quiet' : undefined} className={compact ? 'mt-2' : 'mt-4'} onClick={enable}>
+      <Bell className="size-4" aria-hidden /> {compact ? 'Ativar avisos no celular' : 'Ativar avisos'}
     </Button>
   );
 }
@@ -84,16 +84,33 @@ export function PushPrompt() {
     store.set(DISMISSED_KEY, '1');
     setDismissed(true);
   };
-  return (
-    <Card>
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="font-semibold">Receba os avisos no celular</h2>
-        <button type="button" onClick={dismiss} aria-label="Fechar este lembrete" className="-mt-2 -mr-2 grid size-11 shrink-0 place-items-center text-muted">
+  const close = (
+        <button type="button" onClick={dismiss} aria-label="Fechar este lembrete" className="grid size-11 shrink-0 place-items-center text-muted">
           <X className="size-5" aria-hidden />
         </button>
+  );
+  // Uma linha só: a missão é que precisa aparecer primeiro.
+  if (status === 'OFF') {
+    return (
+      <div className="flex items-end gap-1">
+        <div className="min-w-0 flex-1">
+          <Enable compact />
+        </div>
+        {close}
       </div>
-      <p className="text-sm text-muted">{TEXT[status]}</p>
-      {status === 'INSTALL' ? <InstallSteps /> : <Enable />}
-    </Card>
+    );
+  }
+  return (
+    <details className="rounded-2xl bg-panel px-5">
+      <summary className="flex min-h-12 items-center gap-2 text-sm font-semibold">
+        <Bell className="size-4 shrink-0" aria-hidden />
+        <span className="flex-1">Receber avisos no iPhone</span>
+        {close}
+      </summary>
+      <div className="pb-5">
+        <p className="text-sm text-muted">{TEXT[status]}</p>
+        <InstallSteps />
+      </div>
+    </details>
   );
 }

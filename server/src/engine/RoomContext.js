@@ -5,6 +5,7 @@
  */
 import { EliminationAttempt, GameEvent, Player, Room } from '../models/index.js';
 import { GameError } from './errors.js';
+import { ATTEMPT, firstDue } from './attemptMachine.js';
 import { PLAYER_STATUS } from './constants.js';
 
 const MAX_NOTICES = 30;
@@ -62,20 +63,28 @@ export class RoomContext {
     return this.players.filter((p) => p.status === PLAYER_STATUS.ALIVE);
   }
 
-  hunterOf(player) {
-    return this.alive().find((p) => id(p.targetId) === id(player) && id(p) !== id(player)) ?? null;
+  /** No começo da rodada é uma pessoa só. Depois, pode ser nenhuma ou mais de uma. */
+  huntersOf(player) {
+    return this.alive().filter((p) => id(p.targetId) === id(player) && id(p) !== id(player));
   }
 
   attempt(attemptId) {
     return this.attempts.find((a) => id(a) === id(attemptId)) ?? null;
   }
 
-  attemptByHunter(player) {
-    return this.attempts.find((a) => a.open && id(a.hunterId) === id(player)) ?? null;
+  /** Missões que `player` marcou e ainda esperam resposta. */
+  claimsOf(player) {
+    return this.attempts.filter((a) => a.open && id(a.hunterId) === id(player));
   }
 
-  attemptByVictim(player) {
-    return this.attempts.find((a) => a.open && id(a.victimId) === id(player)) ?? null;
+  /** A marcação de `player` que espera uma prova dele. */
+  disputed(player, seen) {
+    return firstDue(this.claimsOf(player), [ATTEMPT.DISPUTE_AWAITING_HUNTER_PROOF], seen);
+  }
+
+  /** A acusação contra `player` em um destes estados, a de prazo mais curto primeiro. */
+  accusation(player, states, seen) {
+    return firstDue(this.attempts.filter((a) => a.open && id(a.victimId) === id(player)), states, seen);
   }
 
   replaceAttempt(doc) {

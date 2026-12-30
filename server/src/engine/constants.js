@@ -73,20 +73,17 @@ export const RULES = Object.freeze({
   ROUND_EFFORT_GUESS_MS: 1 * HOUR,
   ROUND_ALERT_MS: 4 * MIN,
 
-  // Pontos: o que cada missão rende, o que ser pego tira e quanto custa cada recompensa.
-  POINTS: { MICRO: 1, KILL: 2, CAUGHT: -1 },
+  // Pontos: a primeira missão da rodada vale mais que a segunda, e a segunda mais
+  // que as outras. Ser pego antes de marcar a sua tira 1, uma vez por rodada.
+  POINTS: { MICRO: 1, KILL_BY_ORDER: [4, 3], KILL: 2, CAUGHT: -1 },
   REWARD_COST: { TIP: 2, SWAP: 2 },
 
   PROOF_MIN: 10,
   PROOF_MAX: 160,
 
-  // Espera depois de cumprir a missão, por fase. Nenhuma espera passa de 1/3 do
-  // relógio da rodada: senão, quem erra uma vez não teria como se salvar.
-  KILL_COOLDOWN_MS: { WARMUP: 15 * MIN, ACCELERATION: 5 * MIN, SUDDEN_DEATH: 0 },
-  SHIELD_COOLDOWN_MS: 20 * MIN,
-  RETREAT_COOLDOWN_MS: 30 * MIN,
-  OATH_COOLDOWN_MS: 20 * MIN,
-  COOLDOWN_ROUND_FRACTION: 1 / 3,
+  // Quem marca uma missão já recebe a próxima. O limite segura quem marcaria
+  // várias de mentira antes de alguém poder contestar.
+  MAX_OPEN_CLAIMS: 3,
 
   // Missões que mudam de surpresa: por período de papéis, perto de metade dos
   // vivos passa por uma. É o mesmo tanto de sustos que os Sabotadores conseguem
@@ -94,10 +91,12 @@ export const RULES = Object.freeze({
   SURPRISES_PER_PLAYER: 0.5,
   SURPRISE_INTERVAL_MIN_MS: 3 * MIN,
 
-  // Desempate: reta final com respostas rápidas e votação.
+  // Fim por tempo. Na reta final, respostas rápidas. Depois as missões param, as
+  // últimas são conferidas e, se houver empate em primeiro, a festa vota.
   TIEBREAK_BEFORE_END_MS: 30 * MIN,
   TIEBREAK_RESPONSE_MS: 3 * MIN,
-  TIEBREAK_COOLDOWN_CAP_MS: 1 * MIN,
+  PLAY_ENDS_BEFORE_MS: 6 * MIN,
+  DECIDE_BEFORE_END_MS: 4 * MIN,
   VOTING_CLOSES_BEFORE_END_MS: 1 * MIN,
 
   // "Marcado": sem pegar ninguém por 20% da partida (mínimo de 10 min).

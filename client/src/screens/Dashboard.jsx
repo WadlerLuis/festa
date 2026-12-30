@@ -1,78 +1,88 @@
-import { BookOpen, Check, Crosshair, Eye, EyeOff, Hourglass, Scale, ScrollText, Search, Settings, ShieldAlert, Shuffle } from 'lucide-react';
+import { BookOpen, Check, Crosshair, Eye, EyeOff, Heart, Hourglass, Lightbulb, Scale, ScrollText, Search, Settings, Shuffle, ShoppingBag, Timer } from 'lucide-react';
 import { useState } from 'react';
 import { DeliveryAlert } from '../components/Delivery.jsx';
 import { PushPrompt } from '../components/Push.jsx';
 import { LogPanel, RulesPanel } from '../components/Info.jsx';
 import { OptionsPanel } from '../components/Options.jsx';
-import { RoleCard } from '../components/RoleCard.jsx';
-import { RoundCard } from '../components/RoundCard.jsx';
-import { Tiebreak } from '../components/Tiebreak.jsx';
+import { NewRole } from '../components/RoleCard.jsx';
+import { Shop } from '../components/Score.jsx';
 import { TopBar } from '../components/TopBar.jsx';
-import { Badge, Banner, Button, Card, Sheet, cx } from '../components/ui.jsx';
-import { countdown, dayAndTime, seconds, useGameContext, useNow } from '../lib/format.js';
+import { Badge, Banner, Button, Card, Fold, Sheet, cx } from '../components/ui.jsx';
+import { PHASES, countdown, dayAndTime, exitLabel, seconds, useGameContext, useNow } from '../lib/format.js';
 
-const COOLDOWN = {
-  KILL: 'Missão cumprida. Já dá para preparar a próxima, contra o mesmo alvo',
-  SHIELD: 'O alvo estava protegido',
-  RETREAT: 'Você recuou',
-  OATH: 'A vítima usou o Juramento',
-};
+/** Missões já marcadas, que só dependem da resposta da outra pessoa. */
+function Waiting() {
+  const { waiting } = useGameContext().state;
+  if (!waiting.length) return null;
+  return (
+    <details className="mt-4 rounded-xl bg-amber/15 px-4 text-sm text-amber">
+      <summary className="flex min-h-11 items-center gap-2 font-semibold">
+        <Hourglass className="size-4 shrink-0" aria-hidden />
+        {waiting.length === 1 ? '1 missão esperando confirmação' : `${waiting.length} missões esperando confirmação`}
+      </summary>
+      <ul className="space-y-2 pb-3 text-text">
+        {waiting.map((w) => (
+          <li key={w.id}>
+            <strong>{w.targetName}</strong>: {w.missionText}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 function TargetCard() {
-  const { state, run } = useGameContext();
-  const now = useNow();
+  const { state, run, flash } = useGameContext();
   const [shown, setShown] = useState(false);
   // A missão que a pessoa está confirmando: ela pode mudar com a pergunta aberta.
   const [confirming, setConfirming] = useState(null);
-  const { me, target, mission, hunting, round, room } = state;
+  const { me, target, mission, round, room } = state;
   const [min, max] = [room.settings.eliminationDelayMinSec, room.settings.eliminationDelayMaxSec].map((s) => seconds(s));
-  const cooling = me.cooldownUntil && Date.parse(me.cooldownUntil) > now;
+  const closed = round.over || room.closing;
 
   const claim = async () => {
     setConfirming(null);
     setShown(false);
-    await run('/kill/claim', { mission: confirming });
+    if (await run('/kill/claim', { mission: confirming })) {
+      flash({ id: Date.now(), title: 'Missão marcada! Agora disfarce.', text: `A pessoa só é avisada entre ${min} e ${max} depois. Sua próxima missão já chegou.` });
+    }
   };
 
   return (
-    <Card className="relative">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm text-muted">Seu alvo nesta rodada</h2>
-        <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} className="-my-2 -mr-2 flex min-h-11 items-center gap-1.5 px-2 text-sm font-semibold text-cyan">
+    <Card>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="display text-2xl">Sua missão</h2>
+        <Badge tone="cyan">+2 a +4 pontos</Badge>
+      </div>
+
+      <div className="mt-4 flex items-start justify-between gap-3">
+        <p className="text-sm text-muted">Seu alvo agora</p>
+        <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} className="-my-3 -mr-2 flex min-h-11 items-center gap-1.5 px-2 text-sm font-semibold text-cyan">
           {shown ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
           {shown ? 'Ocultar' : 'Mostrar'}
         </button>
       </div>
-
       {shown ? (
-        <div className="rise">
+        <div className="rise mt-1">
           <p className="display text-5xl break-words">{target.name}</p>
-          <p className="mt-4 text-sm text-muted">Sua missão</p>
-          <p className="mt-1 text-xl leading-snug">{mission ? mission.text : 'Uma nova missão chega daqui a pouco.'}</p>
+          <p className="mt-3 text-xl leading-snug">{mission ? mission.text : 'Uma nova missão chega em instantes.'}</p>
         </div>
       ) : (
         // Tarjas de tamanho fixo: nem o comprimento do nome escapa.
-        <div aria-label="Alvo e missão ocultos" role="img">
+        <div aria-label="Alvo e missão ocultos" role="img" className="mt-1">
           <span className="redacted h-11 w-4/5" />
-          <span className="redacted mt-6 h-5 w-full" />
+          <span className="redacted mt-4 h-5 w-full" />
           <span className="redacted mt-2 h-5 w-3/5" />
         </div>
       )}
 
-      <div className="mt-6 space-y-3">
-        {hunting ? (
-          <Banner tone="cyan" icon={Hourglass}>
-            Missão marcada. Aja naturalmente: a pessoa só é avisada entre {min} e {max} depois.
-          </Banner>
-        ) : (
-          <Button onClick={() => setConfirming(mission.text)} disabled={cooling || !mission || round.over}>
-            <Crosshair className="size-5" aria-hidden />
-            {round.over ? 'Rodada encerrada' : cooling ? `Aguarde ${countdown(me.cooldownUntil, now)}` : 'Cumpri a Missão!'}
-          </Button>
-        )}
-        {cooling && !hunting && !round.over && <p className="text-center text-sm text-muted">{COOLDOWN[me.cooldownReason]}.</p>}
-        {(me.swapCharges > 0 || mission?.freeSwap) && (
-          <Button variant="quiet" onClick={() => run('/ability/swap')} disabled={Boolean(hunting) || !mission}>
+      <div className="mt-5 space-y-3">
+        <Button onClick={() => setConfirming(mission.text)} disabled={!mission || closed}>
+          <Crosshair className="size-5" aria-hidden />
+          {room.closing ? 'Tempo esgotado' : closed ? 'Rodada encerrada' : 'Cumpri a Missão!'}
+        </Button>
+        {(me.swapCharges > 0 || mission?.freeSwap) && !closed && (
+          <Button variant="quiet" onClick={() => run('/ability/swap')} disabled={!mission}>
             <Shuffle className="size-4" aria-hidden /> Trocar Missão ({mission?.freeSwap ? 'grátis' : me.swapCharges})
           </Button>
         )}
@@ -82,6 +92,7 @@ function TargetCard() {
           </Button>
         )}
       </div>
+      <Waiting />
 
       <Sheet open={Boolean(confirming)} onClose={() => setConfirming(null)} title="Aconteceu mesmo?">
         <p className="text-lg leading-snug">{confirming}</p>
@@ -101,42 +112,38 @@ function TargetCard() {
 
 function MicroCard() {
   const { state, run, flash } = useGameContext();
-  const now = useNow();
-  const { micro } = state;
-  const [confirming, setConfirming] = useState(false);
+  const { micro, room } = state;
+  // O texto confirmado: se ela mudar com a pergunta aberta, não vale a errada.
+  const [confirming, setConfirming] = useState(null);
   const done = async () => {
-    setConfirming(false);
-    if (await run('/micro/complete')) flash({ id: Date.now(), title: 'Você ganhou 1 ponto.' });
+    setConfirming(null);
+    if (await run('/micro/complete', { mission: confirming })) flash({ id: Date.now(), title: 'Você ganhou 1 ponto.' });
   };
   return (
     <Card>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-sm text-muted">Micro-missão de camuflagem</h2>
+        <h2 className="display text-2xl">Missão secundária</h2>
         <Badge tone="cyan">+1 ponto</Badge>
       </div>
       {micro ? (
         <>
           <p className="text-lg leading-snug">{micro.text}</p>
-          <div className="mt-4 flex items-center gap-4">
-            <Button variant="quiet" className="flex-1" onClick={() => setConfirming(true)}>
-              <Check className="size-4" aria-hidden /> Fiz isso
-            </Button>
-            <span className="tnum text-sm text-muted">Expira em {countdown(micro.expiresAt, now)}</span>
-          </div>
+          <Button variant="quiet" className="mt-4" onClick={() => setConfirming(micro.text)} disabled={room.closing}>
+            <Check className="size-4" aria-hidden /> Fiz isso
+          </Button>
         </>
       ) : (
-        <p className="text-muted">A próxima chega em breve. Se deixar passar, você só perde o ponto.</p>
+        <p className="text-muted">A próxima chega em breve.</p>
       )}
 
-      {/* Se ela expirar com a pergunta aberta, a pergunta some junto. */}
-      <Sheet open={confirming && Boolean(micro)} onClose={() => setConfirming(false)} title="Fez mesmo? 🥺">
-        <p className="text-lg leading-snug">{micro?.text}</p>
+      <Sheet open={Boolean(confirming)} onClose={() => setConfirming(null)} title="Fez mesmo? 🥺">
+        <p className="text-lg leading-snug">{confirming}</p>
         <p className="mt-3 mb-5 text-muted">
           Seja sincero, hein? Mentir é feio. Ninguém vai conferir, mas a sua consciência vai saber. E a sua avó também.
         </p>
         <div className="space-y-3">
           <Button onClick={done}>Fiz, de coração ❤️</Button>
-          <Button variant="outline" onClick={() => setConfirming(false)}>
+          <Button variant="outline" onClick={() => setConfirming(null)}>
             Tá bom, ainda não fiz
           </Button>
         </div>
@@ -145,40 +152,33 @@ function MicroCard() {
   );
 }
 
-function PointsCard() {
-  const { state, run, flash } = useGameContext();
-  const [tip, setTip] = useState(null);
-  const { points, rewardCost } = state.me;
-  const buyTip = async () => {
-    const hint = await run('/reward', { reward: 'TIP' });
-    if (hint) setTip(hint);
-  };
-  const buySwap = async () => {
-    if (await run('/reward', { reward: 'SWAP' })) flash({ id: Date.now(), title: 'Você ganhou 1 Trocar Missão.' });
-  };
+function RoundFold() {
+  const { round, room, me } = useGameContext().state;
+  const now = useNow();
+  const { lives } = room.settings;
+  const over = round.over || (round.endsAt && Date.parse(round.endsAt) <= now);
+  const [status, tone] = round.lowest && !over ? ['Você está por último', 'font-semibold text-red'] : over ? ['Encerrando'] : ['Último lugar sai'];
   return (
-    <Card>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="display text-2xl">Seus pontos</h2>
-        <span className={cx('display tnum text-4xl', points < 0 ? 'text-red' : 'text-cyan')}>{points}</span>
-      </div>
-      <p className="mt-1 text-sm text-muted">Missão cumprida vale 2. Micro-missão vale 1. Ser pego antes de cumprir a sua tira 1.</p>
-      <div className="mt-4 space-y-3">
-        <Button variant="quiet" onClick={buyTip} disabled={points < rewardCost.TIP}>
-          <ShieldAlert className="size-4" aria-hidden /> Dica do que evitar ({rewardCost.TIP} pontos)
-        </Button>
-        <Button variant="quiet" onClick={buySwap} disabled={points < rewardCost.SWAP}>
-          <Shuffle className="size-4" aria-hidden /> Mais 1 troca ({rewardCost.SWAP} pontos)
-        </Button>
-      </div>
-      <p className="mt-3 text-sm text-muted">A dica fala da missão que alguém tem contra você agora. Gastar pontos também te deixa mais perto da saída.</p>
-
-      <Sheet open={Boolean(tip)} onClose={() => setTip(null)} title="Dica do que evitar">
-        <p className="text-xl">{tip?.text}</p>
-        <p className="mt-2 mb-5 text-sm text-muted">Vale até o seu caçador mudar de missão.</p>
-        <Button onClick={() => setTip(null)}>Guardar dica</Button>
-      </Sheet>
-    </Card>
+    <Fold icon={Timer} title={`Rodada ${round.number}`} status={status} tone={tone}>
+      <p className="text-sm text-muted">
+        No fim de cada rodada, quem tiver menos pontos {exitLabel(lives)}. É sempre 1 pessoa só, e empate se resolve por sorteio.
+      </p>
+      <p className="tnum mt-3 text-sm">
+        {over && 'Tempo esgotado. Faltam só as últimas respostas.'}
+        {!over && (round.endsAt ? <>Esta rodada acaba em <strong>{countdown(round.endsAt, now)}</strong>.</> : 'O tempo da rodada só começa quando alguém cumprir a primeira missão.')}
+      </p>
+      <p className="mt-2 text-sm">Fase do jogo: {PHASES[room.phase].label}.</p>
+      {lives > 1 && (
+        <p className="mt-3 flex items-center gap-2 text-sm">
+          Suas vidas
+          <span className="flex gap-1" role="img" aria-label={`${me.livesLeft} de ${lives}`}>
+            {Array.from({ length: lives }, (_, i) => (
+              <Heart key={i} className={cx('size-5', i < me.livesLeft ? 'fill-red text-red' : 'text-line')} aria-hidden />
+            ))}
+          </span>
+        </p>
+      )}
+    </Fold>
   );
 }
 
@@ -186,8 +186,7 @@ function Hints() {
   const { hints } = useGameContext().state.me;
   if (!hints.length) return null;
   return (
-    <Card>
-      <h2 className="display mb-3 text-2xl">Suas pistas</h2>
+    <Fold icon={Lightbulb} title="Suas pistas" status={hints[0].text}>
       <ul className="space-y-3">
         {hints.map((h) => (
           <li key={h.id} className="text-sm">
@@ -198,33 +197,47 @@ function Hints() {
           </li>
         ))}
       </ul>
-    </Card>
+    </Fold>
   );
 }
 
 function MissionTab() {
   const { state } = useGameContext();
+  const [tip, setTip] = useState(null);
+  const { closing, finalStretch } = state.room;
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <DeliveryAlert />
       <PushPrompt />
+      {closing ? (
+        <Banner tone="amber" icon={Hourglass}>
+          O tempo acabou! Estamos conferindo as últimas missões. O resultado sai em instantes.
+        </Banner>
+      ) : (
+        finalStretch && (
+          <Banner tone="red" icon={Timer}>
+            Reta final! Quando o tempo lá em cima zerar, vence quem tiver mais pontos.
+          </Banner>
+        )
+      )}
       {state.accused && (
         <Banner tone="amber" icon={Scale}>
           Sua contestação está em análise. O caçador precisa provar ou recuar.
         </Banner>
       )}
-      {state.me.marked && (
-        <Banner tone="red" icon={Crosshair}>
-          Você está Marcado. Cumpra uma missão para limpar a marca.
-        </Banner>
-      )}
-      <Tiebreak />
-      <RoundCard />
+      <NewRole />
       <TargetCard />
-      <RoleCard />
       <MicroCard />
-      <PointsCard />
+      <RoundFold />
+      <Fold icon={ShoppingBag} title="Gastar pontos" status="Dica ou troca de missão">
+        <Shop onTip={setTip} />
+      </Fold>
       <Hints />
+      <Sheet open={Boolean(tip)} onClose={() => setTip(null)} title="Dica do que evitar">
+        <p className="text-xl">{tip?.text}</p>
+        <p className="mt-2 mb-5 text-sm text-muted">Vale até quem te caça mudar de missão.</p>
+        <Button onClick={() => setTip(null)}>Guardar dica</Button>
+      </Sheet>
     </div>
   );
 }

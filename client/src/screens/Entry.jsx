@@ -5,16 +5,6 @@ import { maskPhone } from '../lib/format.js';
 
 const appName = () => document.querySelector('meta[name="application-name"]').content;
 
-/** Círculo incompleto: falta a sua parte. */
-function Mark() {
-  return (
-    <svg viewBox="0 0 64 64" className="size-16" aria-hidden>
-      <circle cx="32" cy="32" r="25" fill="none" stroke="var(--color-cyan)" strokeWidth="5" strokeDasharray="5.6 7.49" transform="rotate(-90 32 32)" />
-      <circle cx="32" cy="7" r="6.5" fill="var(--color-red)" />
-    </svg>
-  );
-}
-
 export function Entry({ invite, suggested, farewell, currentRoom, onStay, onEnter }) {
   const [mode, setMode] = useState(invite || suggested ? 'join' : null);
   const [code, setCode] = useState(invite ?? suggested ?? '');
@@ -50,9 +40,8 @@ export function Entry({ invite, suggested, farewell, currentRoom, onStay, onEnte
   return (
     <main className="page flex min-h-dvh flex-col justify-center gap-8">
       <header>
-        <Mark />
-        <h1 className="display mt-5 text-6xl">{appName()}</h1>
-        <p className="mt-3 text-lg text-muted">Cada convidado tem um alvo e uma missão secreta. A cada rodada sai no máximo 1. Vence quem sobrar.</p>
+        <h1 className="display text-6xl">{appName()}</h1>
+        <p className="mt-3 text-lg text-muted">Cada convidado tem um alvo e uma missão secreta. Cumpra, some pontos e não fique em último: a cada rodada, 1 pessoa sai.</p>
       </header>
 
       {farewell && <Banner>{farewell}</Banner>}
